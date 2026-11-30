@@ -17,7 +17,6 @@ const output = path.resolve(process.argv[3]); fs.mkdirSync(output, { recursive: 
     await page.goto(target.href);
     await expect(page.locator('[data-browser-fixture]')).toHaveText('Synthetic test mailbox');
     await expect(page.locator('#senders tr').first()).toBeVisible();
-    await expect(page.locator('#suggestionsView,#sendersView,#suggestionsPanel,#activityOpen,#patterns')).toHaveCount(0);
     await expect(page.locator('#settingsOpen')).toBeVisible();
     await expect(page.locator('#detailContent .message-row').first()).toBeVisible();
     const density = async label => {

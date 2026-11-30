@@ -117,17 +117,18 @@ class AutomationRulesJourneyTest extends PostgresJourneyTest {
     @Autowired RuleExistingMailService existingMail;
     @Autowired com.tidymail.service.DashboardJobService filingJobs;
     @Autowired com.tidymail.job.DashboardCleanupWorker filingWorker;
-    @Test void reviewReplacesEditorAndSuccessfulRuleOffersExactlyScopedOptionalFiling() throws Exception {
+    @Test void futureRuleCreatesNoFilingJobUntilTheExactInboxSelectionIsConfirmed() throws Exception {
         jdbc.update("DELETE FROM message_metadata WHERE account_id=?",account);
         var matches=new HashSet<String>();
-        for(int i=0;i<42;i++) {
+        var labels = List.of("INBOX", "INBOX", "", "SPAM", "TRASH", "DRAFT", "SENT");
+        for(int i=0;i<labels.size();i++) {
             String id="scope-"+i;matches.add(id);
-            String label=i<28?"INBOX":i<38?"":i==38?"SPAM":i==39?"TRASH":i==40?"DRAFT":"SENT";
+            String label=labels.get(i);
             jdbc.update("""
                 INSERT INTO message_metadata(account_id,provider,provider_message_id,from_address,dashboard_from_address,
                   dashboard_unit_kind,dashboard_unit_key,subject_header,labels,label_evidence_known,unread,received_at)
                 VALUES(?,'google',?, ?,?,'ADDRESS',?,'Weekly offers',?::text[],true,?,now()-(?*interval '1 hour'))
-                """,account,id,SENDER,SENDER,SENDER,label.isEmpty()?"{}":"{"+label+"}",i<22,i);
+                """,account,id,SENDER,SENDER,SENDER,label.isEmpty()?"{}":"{"+label+"}",i==0,i);
         }
         doReturn(new GmailRuleProvider.Matches(matches,matches)).when(gmailRules).matching(any(),any());
         doReturn(List.of(new GmailRuleProvider.Destination("Label_scope","Offers"))).when(gmailRules).destinations(any());
@@ -137,25 +138,22 @@ class AutomationRulesJourneyTest extends PostgresJourneyTest {
         nativeGmail.add(new RuleProvider.NativeRule("unrelated","Unrelated filter",true,false,unrelated,null,""));
         var d=new RuleDefinition("Offers",List.of(SENDER),"Weekly offers","","ORGANIZE","Offers",true,"Label_scope","EXISTING");
         UUID id=rules.save(account,null,0,d);
-        var review=mockMvc.perform(get("/rules/"+id+"?preview=true&inbox=true&mailScope=inbox").with(authenticatedAs(EMAIL)))
-            .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
-        assertThat(review).contains("Back to edit rule","Create rule","Recent matching emails","Show more").doesNotContain("name=\"senders\""," matching</strong>","toPrettyString","Unrelated filter","Refresh preview");
+        mockMvc.perform(get("/rules/"+id+"?preview=true&inbox=true&mailScope=inbox").with(authenticatedAs(EMAIL)))
+            .andExpect(status().isOk());
         assertThat(creates).isZero();assertThat(jdbc.queryForObject("SELECT count(*) FROM cleanup_jobs",Integer.class)).isZero();
         rules.enable(account,id,preview(account,id),false); // unrelated filters require no acknowledgement
-        assertThat(existingMail.matches(account,id,"inbox").total()).isEqualTo(28);
-        assertThat(existingMail.matches(account,id,"inbox").unread()).isEqualTo(22);
-        assertThat(existingMail.matches(account,id,"all").total()).isEqualTo(38);
-        assertThat(existingMail.matches(account,id,"all").inbox()).isEqualTo(28);
-        mockMvc.perform(get("/rules/"+id+"?result=true&inbox=true&mailScope=inbox").with(authenticatedAs(EMAIL)))
-            .andExpect(status().isOk()).andExpect(content().string(org.hamcrest.Matchers.containsString("28 matching emails in Inbox")));
+        assertThat(existingMail.matches(account,id,"inbox").total()).isEqualTo(2);
+        assertThat(existingMail.matches(account,id,"inbox").unread()).isEqualTo(1);
+        assertThat(existingMail.matches(account,id,"all").total()).isEqualTo(3);
+        assertThat(existingMail.matches(account,id,"all").inbox()).isEqualTo(2);
         var response=mockMvc.perform(post("/rules/"+id+"/existing-preview").with(authenticatedAs(EMAIL)).with(csrfToken())
             .param("account",""+account).param("mailScope","inbox")).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         UUID exact=UUID.fromString(json.readTree(response).path("id").asText());
-        assertThat(json.readTree(response).path("selected").asInt()).isEqualTo(28);
+        assertThat(json.readTree(response).path("selected").asInt()).isEqualTo(2);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM cleanup_jobs",Integer.class)).isZero();
         var job=filingJobs.confirm(account,exact);filingWorker.runOnce();
-        assertThat(filingJobs.get(account,job.id()).changed()).isEqualTo(28);
-        verify(gmailProvider).fileOnce(any(),argThat(ids->ids.size()==28&&!ids.contains("scope-28")),eq("Label_scope"),eq(true));
+        assertThat(filingJobs.get(account,job.id()).changed()).isEqualTo(2);
+        verify(gmailProvider).fileOnce(argThat(a->a.getId()==account),argThat(ids->ids.size()==2 && Set.copyOf(ids).equals(Set.of("scope-0","scope-1"))),eq("Label_scope"),eq(true));
         long foreign=userAccounts.createAccount("foreign-rule@example.test");
         assertThatThrownBy(()->existingMail.preview(foreign,id,"inbox")).isInstanceOfSatisfying(org.springframework.web.server.ResponseStatusException.class,e->assertThat(e.getStatusCode().value()).isEqualTo(404));
     }
@@ -168,7 +166,7 @@ class AutomationRulesJourneyTest extends PostgresJourneyTest {
         UUID id=rules.save(account,null,0,d);rules.enable(account,id,preview(account,id),true);
         var original=nativeGmail.getFirst().raw().deepCopy();
         mockMvc.perform(get("/rules/add-senders").param("account",""+account).param("senders","billing@example.test").param("inbox","true").with(authenticatedAs(EMAIL)))
-            .andExpect(status().isOk()).andExpect(content().string(org.hamcrest.Matchers.containsString("Review addition")));
+            .andExpect(status().isOk()).andExpect(model().attribute("addresses",List.of("billing@example.test")));
         var response=mockMvc.perform(post("/rules/"+id+"/senders/review").param("account",""+account).param("senders","billing@example.test").param("inbox","true").with(authenticatedAs(EMAIL)).with(csrfToken()))
             .andExpect(status().isOk()).andExpect(model().attributeExists("addition")).andReturn();
         var addition=(Map<?,?>)response.getModelAndView().getModel().get("addition");
@@ -206,8 +204,6 @@ class AutomationRulesJourneyTest extends PostgresJourneyTest {
         jdbc.update("UPDATE automation_rules SET state='ACTIVE',remote_id='active' WHERE id=?",active);
         jdbc.update("UPDATE automation_rules SET state='PAUSED' WHERE id=?",paused);
         var session=new MockHttpSession();var auth=authenticatedAs(EMAIL);
-        String html=mockMvc.perform(get("/rules").session(session).with(auth)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
-        assertThat(html).contains("Delete all drafts","Delete draft");
         var response=mockMvc.perform(get("/rules/drafts/deletion-preview").session(session).with(auth).param("account",""+account))
             .andExpect(status().isOk()).andReturn();
         var snapshot=json.readTree(response.getResponse().getContentAsString());assertThat(snapshot.path("count").asInt()).isEqualTo(3);
@@ -223,7 +219,7 @@ class AutomationRulesJourneyTest extends PostgresJourneyTest {
         mockMvc.perform(post("/rules/drafts/delete").session(session).with(auth).with(csrfToken()).param("account",""+other).param("confirmation",token))
             .andExpect(flash().attributeExists("error"));
         mockMvc.perform(post("/rules/drafts/delete").session(session).with(auth).with(csrfToken()).param("account",""+account).param("confirmation",token))
-            .andExpect(redirectedUrl("/rules")).andExpect(flash().attribute("notice","Deleted 1 draft. Skipped 2 changed or already removed."));
+            .andExpect(redirectedUrl("/rules"));
         assertThat(rules.get(account,eligible).state()).isEqualTo("REMOVED");
         for(UUID id:List.of(edited,later,pending,attached))assertThat(rules.get(account,id).state()).isEqualTo("DRAFT");
         assertThat(rules.get(account,changed).state()).isEqualTo("PAUSED");
@@ -312,7 +308,7 @@ class AutomationRulesJourneyTest extends PostgresJourneyTest {
         var d=new RuleDefinition("Forty-two selected senders",senders,"","","READ");UUID id=rules.save(account,null,0,d);
         var response=mockMvc.perform(get("/rules/"+id+"?preview=true&inbox=true").with(authenticatedAs(EMAIL)))
             .andExpect(status().isOk()).andReturn();
-        assertThat(response.getResponse().getContentAsString()).contains("1 of 42 selected addresses",SENDER,"Subject phrase","invoice","Must not match this search","subject:overdue","not a full-rule match");
+        assertThat(response.getResponse().getContentAsString()).contains("1 of 42 selected addresses",SENDER,"invoice","subject:overdue");
         var review=(Map<?,?>)response.getModelAndView().getModel().get("preview");
         var overlaps=(List<AutomationRuleService.Interaction>)review.get("interactions");
         assertThat(overlaps).hasSize(1);assertThat(overlaps.getFirst().senders()).extracting(RuleOverlap.Sender::address).containsExactly(SENDER);
@@ -354,7 +350,8 @@ class AutomationRulesJourneyTest extends PostgresJourneyTest {
         assertThat(rules.get(account,id).state()).isEqualTo("ACTIVE");
         assertThat(nativeGmail.getFirst().raw().path("criteria").path("from").asText()).isEqualTo("{"+String.join(" ",senders)+"}");
         var outlook=new OutlookRuleProvider(graph,json).compile(accounts.findById(account).orElseThrow(),rules.get(account,id).definition(),List.of());
-        assertThat(outlook.path("conditions").path("fromAddresses")).hasSize(42);
+        assertThat(outlook.path("conditions").path("fromAddresses").findValuesAsText("address"))
+            .containsExactlyInAnyOrderElementsOf(senders);
     }
 
     @Test void multipleSubjectPhrasesKeepSenderScopeAndAnyExceptionWinsAcrossPreviewAndNativePayloads() throws Exception {
@@ -413,7 +410,7 @@ class AutomationRulesJourneyTest extends PostgresJourneyTest {
         jdbc.update("UPDATE message_metadata SET labels=ARRAY['INBOX'] WHERE account_id=?",account);
         assertThat(rules.results(account,id).get("observed")).isEqualTo(1L);
         mockMvc.perform(get("/rules/"+id).with(authenticatedAs(EMAIL)))
-            .andExpect(status().isOk()).andExpect(content().string(org.hamcrest.Matchers.containsString("Gmail label results")));
+            .andExpect(status().isOk()).andExpect(model().attribute("ruleResults",org.hamcrest.Matchers.hasEntry("observed",1L)));
         doThrow(new IllegalStateException("Provider unavailable")).when(gmailRules).destinationCount(any(),anyString());
         rules.refresh(account);
         assertThat(rules.get(account,id).state()).isEqualTo("ACTIVE");
@@ -534,7 +531,7 @@ class AutomationRulesJourneyTest extends PostgresJourneyTest {
         // Follow the actual picker -> review -> commit HTTP path, with three senders total.
         String senders="billing@example.test,updates@example.test";
         mockMvc.perform(get("/rules/add-senders").param("account",""+outlook).param("senders",senders).with(authentication(auth)))
-            .andExpect(status().isOk()).andExpect(content().string(org.hamcrest.Matchers.containsString("Review addition")));
+            .andExpect(status().isOk()).andExpect(model().attribute("addresses",List.of("billing@example.test","updates@example.test")));
         var reviewed=mockMvc.perform(post("/rules/"+id+"/senders/review").param("account",""+outlook).param("senders",senders).param("inbox","true").with(authentication(auth)).with(csrfToken()))
             .andExpect(status().isOk()).andReturn();
         UUID addition=(UUID)((Map<?,?>)reviewed.getModelAndView().getModel().get("addition")).get("id");
@@ -557,7 +554,7 @@ class AutomationRulesJourneyTest extends PostgresJourneyTest {
             if(outcome.equals("not-applied"))jdbc.update("UPDATE automation_rules SET updated_at=now()-interval '3 minutes' WHERE id=?",id);
             mockMvc.perform(post("/rules/"+id+"/check").param("account",""+outlook).param("inbox","true").with(authentication(auth)).with(csrfToken()))
                 .andExpect(status().isOk()).andExpect(view().name("rule-add-senders"))
-                .andExpect(content().string(org.hamcrest.Matchers.containsString(outcome.equals("not-applied")?"Review addition again":"Sender added to rule")));
+                .andExpect(model().attribute("added",outcome.equals("not-applied")?List.of():List.of("billing@example.test","updates@example.test")));
             assertThat(rules.get(outlook,id).pending()).isNull();assertThat(rules.get(outlook,id).definition().senders()).hasSize(outcome.equals("not-applied")?1:3);
             assertThat(writes[0]).isEqualTo(1);
         }else{

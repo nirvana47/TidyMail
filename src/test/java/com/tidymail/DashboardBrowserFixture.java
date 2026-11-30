@@ -27,12 +27,12 @@ class DashboardBrowserFixture extends PostgresJourneyTest {
     com.tidymail.service.LocalLabelService localLabels;
 
     @org.springframework.beans.factory.annotation.Autowired
-    com.tidymail.service.CorrespondentHistory correspondence;
-
-    @org.springframework.beans.factory.annotation.Autowired
     com.tidymail.service.DashboardPreviewService previews;
     @org.springframework.beans.factory.annotation.Autowired
     com.tidymail.service.DashboardJobService jobs;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    com.tidymail.repository.MessageMetadataSyncRepository syncStore;
 
     private void seedActivityReview(long account) {
         jdbc.update("""
@@ -40,7 +40,7 @@ class DashboardBrowserFixture extends PostgresJourneyTest {
                 dashboard_unit_kind,dashboard_unit_key,received_at,labels,label_evidence_known,unread,size_estimate)
             SELECT ?,'google','activity-review-'||i,'newsletter@example.test','newsletter@example.test',
                 'ADDRESS','newsletter@example.test',now(),ARRAY['INBOX','UNREAD'],true,true,200000
-            FROM generate_series(1,1234) i
+            FROM generate_series(1,2) i
             """,account);
         var ids=jdbc.queryForList("SELECT dashboard_message_id FROM message_metadata WHERE account_id=? AND provider_message_id LIKE 'activity-review-%'",java.util.UUID.class,account);
         var preview=previews.create(account,new com.tidymail.service.DashboardPreviewService.Request(
@@ -101,6 +101,7 @@ class DashboardBrowserFixture extends PostgresJourneyTest {
               'news'||(i%12)||'@sender.example','ADDRESS','news'||(i%12)||'@sender.example'
             FROM generate_series(1,360) i
             """,account);
+        SimilarGmailMessages.index(syncStore, account, userAccounts.createAccount("second-mailbox@example.test"));
         localLabels.processBatch(account,500);
         jdbc.update("INSERT INTO mailbox_sync_state(account_id,provider,lifecycle,backfill_status,initial_batch_completed_at,incremental_last_success_at) VALUES(?,'google','ACTIVE','COMPLETE',now(),now())",account);
         var providerUnread = java.util.concurrent.ConcurrentHashMap.<String>newKeySet();
@@ -152,8 +153,12 @@ class DashboardBrowserFixture extends PostgresJourneyTest {
             return null;
         }).when(gmailProvider).cleanupOnce(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyList(),
                 org.mockito.ArgumentMatchers.any());
+        record Filing(String account, java.util.List<String> ids, String destination, boolean skipInbox) {}
+        var filings = new java.util.concurrent.CopyOnWriteArrayList<Filing>();
         org.mockito.Mockito.doAnswer(call->{
             java.util.List<String> ids=call.getArgument(1);String label=call.getArgument(2);boolean skip=call.getArgument(3);
+            com.tidymail.entity.UserAccount owner = call.getArgument(0);
+            filings.add(new Filing(owner.getEmail(), java.util.List.copyOf(ids), label, skip));
             for(String id:ids)providerLabels.computeIfPresent(id,(key,current)->{var next=new java.util.HashSet<>(current);next.add(label);if(skip)next.remove("INBOX");return next;});return null;
         }).when(gmailProvider).fileOnce(org.mockito.ArgumentMatchers.any(),org.mockito.ArgumentMatchers.anyList(),org.mockito.ArgumentMatchers.anyString(),org.mockito.ArgumentMatchers.anyBoolean());
         if (Boolean.getBoolean("dashboard.browser.activity")) seedActivityReview(account);
@@ -161,6 +166,15 @@ class DashboardBrowserFixture extends PostgresJourneyTest {
         cleanup.scheduleWithFixedDelay(cleanupWorker::tick, 1, 1, java.util.concurrent.TimeUnit.SECONDS);
         var session = new MockHttpSession();
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        // Record at the synthetic provider boundary, independently of job receipts and local labels.
+        server.createContext("/fixture/filings", exchange -> {
+            try (exchange) {
+                byte[] body = new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsBytes(filings);
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.sendResponseHeaders(200, body.length);
+                exchange.getResponseBody().write(body);
+            }
+        });
         server.createContext("/", exchange -> {
             try {
                 var req = request(HttpMethod.valueOf(exchange.getRequestMethod()),

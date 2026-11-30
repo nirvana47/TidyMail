@@ -101,7 +101,7 @@
             <span aria-hidden="true"> · </span>
             <span id="listing-progress-label" th:text="${status.listing.text()}">Counting messages…</span>
         </p>
-        <progress max="100" th:value="${status.listing.barValue()}" aria-labelledby="listing-progress-label">
+        <progress max="100" th:attr="value=${status.listing.barValue()}" aria-labelledby="listing-progress-label">
         </progress>
     </div>
 

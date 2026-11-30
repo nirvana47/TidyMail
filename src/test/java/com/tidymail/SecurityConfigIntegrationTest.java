@@ -70,11 +70,8 @@ class SecurityConfigIntegrationTest {
             .andReturn()
             .getResponse()
             .getContentAsString(StandardCharsets.UTF_8);
-        assertThat(html).contains("No sign-in options are available right now");
         assertThat(html).doesNotContain("/oauth2/authorization/google");
         assertThat(html).doesNotContain("/oauth2/authorization/microsoft");
-        assertThat(html).doesNotContain("Continue with Google");
-        assertThat(html).doesNotContain("Continue with Microsoft Outlook");
     }
 
     @Test

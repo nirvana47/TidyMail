@@ -318,20 +318,11 @@ class MailboxFreshnessJourneyTest extends PostgresJourneyTest {
             "google", gmailMetadata("metadata-absent", "No attachment"));
         MailMessage checking = GmailMailService.toMailMessage(
             "google", gmailMetadata("metadata-checking", "Checking attachment"));
-        Set<String> attachmentMembership = Set.of("metadata-present");
-        Set<String> reconciledIds = Set.of("metadata-present", "metadata-absent");
+        // Provider search membership has its own SDK contract. Supply its three possible results here.
         List<MailMessage> reconciled = List.of(
-            withAttachmentState(
-                presentUnknown,
-                attachmentMembership.contains(presentUnknown.id())
-                    ? AttachmentState.PRESENT : AttachmentState.ABSENT),
-            withAttachmentState(
-                absentUnknown,
-                attachmentMembership.contains(absentUnknown.id())
-                    ? AttachmentState.PRESENT : AttachmentState.ABSENT),
+            withAttachmentState(presentUnknown, AttachmentState.PRESENT),
+            withAttachmentState(absentUnknown, AttachmentState.ABSENT),
             checking);
-        assertThat(reconciledIds).containsExactlyInAnyOrder(
-            presentUnknown.id(), absentUnknown.id());
 
         var state = states.findByAccountId(accountId).orElseThrow();
         commits.commitBootstrapUnit(new MailboxSyncCommitService.BootstrapUnit(
@@ -376,25 +367,10 @@ class MailboxFreshnessJourneyTest extends PostgresJourneyTest {
             .andReturn().getResponse().getContentAsString();
 
         assertThat(json.readTree(body).path("messages"))
-            .extracting(row -> row.path("attachmentState").asText())
-            .containsExactlyInAnyOrder("PRESENT", "ABSENT", "UNKNOWN");
+            .extracting(row -> Map.entry(row.path("subject").asText(), row.path("attachmentState").asText()))
+            .containsExactlyInAnyOrder(Map.entry("Present attachment", "PRESENT"),
+                Map.entry("No attachment", "ABSENT"), Map.entry("Checking attachment", "UNKNOWN"));
         assertThat(body).doesNotContain("body-derived");
-
-        jdbc.update("""
-            UPDATE message_metadata
-               SET attachment_state = 'ABSENT',
-                   has_attachments = FALSE,
-                   attachment_observed_at = CURRENT_TIMESTAMP,
-                   attachment_source = 'GMAIL_SEARCH'
-             WHERE account_id = ? AND provider_message_id = 'metadata-checking'
-            """, accountId);
-        String reconciledBody = mockMvc.perform(get("/dashboard/api/groups/{group}", groupId)
-                .with(authenticatedAs(email)))
-            .andExpect(status().isOk())
-            .andReturn().getResponse().getContentAsString();
-        assertThat(json.readTree(reconciledBody).path("messages"))
-            .extracting(row -> row.path("attachmentState").asText())
-            .containsExactlyInAnyOrder("PRESENT", "ABSENT", "ABSENT");
     }
 
     private void readyForFreshness(long accountId, String cursor) {

@@ -9,6 +9,11 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import com.tidymail.dto.DashboardFilter;
+import com.tidymail.mail.MailMessage;
+import com.tidymail.repository.MailboxSyncStateRepository;
+import com.tidymail.repository.MailboxSyncStateRepository.Lane;
+import com.tidymail.service.MailboxSyncCommitService;
+import java.time.Instant;
 import com.tidymail.service.DashboardPreviewService;
 import com.tidymail.service.DashboardService;
 import com.tidymail.support.PostgresJourneyTest;
@@ -22,6 +27,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 @Tag("performance")
 class DashboardPerformanceTest extends PostgresJourneyTest {
     @Autowired DashboardService dashboard;
+    @Autowired MailboxSyncStateRepository states;
+    @Autowired MailboxSyncCommitService commits;
     @Autowired com.tidymail.service.CorrespondentHistory relationships;
     @Autowired com.tidymail.service.LocalLabelService localLabels;
     @Autowired DashboardPreviewService previews;
@@ -72,7 +79,10 @@ class DashboardPerformanceTest extends PostgresJourneyTest {
                 UUID job=concurrent?jobs.confirm(account,previews.create(account,new DashboardPreviewService.Request(all,
                     jdbc.queryForList("SELECT dashboard_message_id FROM message_metadata WHERE account_id=? ORDER BY id LIMIT 5000",UUID.class,account),"MARK_READ",0)).id()).id():null;
                 try(var executor=Executors.newFixedThreadPool(4)) {
-                    var worker=executor.submit(()->{while(concurrent&&!stop.get()){jdbc.update("WITH locked AS MATERIALIZED (SELECT id FROM message_metadata WHERE account_id=? ORDER BY provider_message_id LIMIT 200 FOR UPDATE) UPDATE message_metadata m SET last_synced_at=clock_timestamp() FROM locked WHERE m.id=locked.id",account);writes.incrementAndGet();try{Thread.sleep(100);}catch(InterruptedException error){Thread.currentThread().interrupt();throw new RuntimeException(error);}}});
+                    var worker = executor.submit(() -> {
+                        if (concurrent) commitDuringBrowsing(account, size, stop, writes);
+                        return null;
+                    });
                     var cleaner=executor.submit(()->{while(concurrent&&!stop.get()){jdbc.update("UPDATE cleanup_jobs SET next_attempt_at=now() WHERE public_id=?",job);cleanup.runOnce();}});
                     var indexed=new AtomicInteger();
                     var indexer=executor.submit(()->{while(concurrent&&!stop.get())indexed.addAndGet(relationships.processBatch(200));});
@@ -84,7 +94,6 @@ class DashboardPerformanceTest extends PostgresJourneyTest {
                     try {
                         if(concurrent)assertThat(dispatched.await(10,TimeUnit.SECONDS)).isTrue();
                         double pageBudget=size==10000?500:2000, detailBudget=size==10000?250:500;
-                        measure(size,concurrent,"relationship_batch_lookup",50,()->relationships.lookup(account,List.of("sender1@example.test","sender2@example.test","sender3@example.test")));
                         measure(size,concurrent,"summary_page",pageBudget,()->dashboard.page(account,all));
                         measure(size,concurrent,"search_date",pageBudget,()->dashboard.page(account,filtered));
                         measure(size,concurrent,"sender_page_10",pageBudget,()->dashboard.page(account,later));
@@ -112,6 +121,37 @@ class DashboardPerformanceTest extends PostgresJourneyTest {
         verifyNoInteractions(outlookProvider);
         } finally {dataSource.setMaximumPoolSize(priorPool);}
     }
+    private void commitDuringBrowsing(long account, int size, AtomicBoolean stop, AtomicInteger writes) throws InterruptedException {
+        states.ensureState(account, "google");
+        long version = states.findByAccountId(account).orElseThrow().version();
+        Instant now = Instant.now();
+        String owner = "browsing-workload";
+        assertThat(states.acquireLaneLease(account, Lane.FRESHNESS, owner, now.plusSeconds(120), now, version)).isTrue();
+        version = states.findByAccountId(account).orElseThrow().version();
+        var batch = new ArrayList<MailMessage>();
+        for (int i = 1; i <= 200; i++) {
+            var labels = new HashSet<String>();
+            if (i % 4 != 0) labels.add("INBOX");
+            if (i % 2 == 0) labels.add("UNREAD");
+            batch.add(new MailMessage("synthetic-" + i, "thread-" + i, "google",
+                Instant.parse("2026-10-28T12:00:00Z").minusSeconds(i % 100 * 3600L),
+                Map.of("From", List.of("sender" + i + "@example.test"), "Subject", List.of("Synthetic subject " + i)), labels));
+        }
+        try {
+            while (!stop.get()) {
+                var committed = commits.commitFreshnessUnit(new MailboxSyncCommitService.SyncUnit(account, owner,
+                    version, batch, List.of(), "GMAIL_HISTORY_ID", Long.toString(version + 1), Instant.now(),
+                    batch.size(), (long) size, null, null, false));
+                assertThat(committed.upserted()).isEqualTo(batch.size());
+                version = committed.committedVersion();
+                writes.incrementAndGet();
+                Thread.sleep(100);
+            }
+        } finally {
+            states.releaseLaneLease(account, Lane.FRESHNESS, owner, version);
+        }
+    }
+
     static void measure(int size,boolean concurrent,String operation,double budget,Runnable work) {
         work.run();double[] values=new double[10];
         for(int i=0;i<10;i++){long started=System.nanoTime();work.run();values[i]=(System.nanoTime()-started)/1e6;}

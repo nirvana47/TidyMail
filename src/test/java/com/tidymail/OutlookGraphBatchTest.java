@@ -105,11 +105,25 @@ class OutlookGraphBatchTest {
         var graph=new OutlookGraph(manager);var builder=RestClient.builder();
         var server=MockRestServiceServer.bindTo(builder).build();ReflectionTestUtils.setField(graph,"rest",builder.build());
         var account=new UserAccount();account.setId(7L);account.setProvider("microsoft");account.setProviderAccountId("fixture");account.setOauthStatus(UserAccount.OAuthStatus.ACTIVE);
-        for(String path:java.util.List.of("/v1.0/me/mailFolders","/v1.0/me/mailFolders/inbox/messageRules"))
-            server.expect(requestTo("https://graph.microsoft.com"+path)).andExpect(method(HttpMethod.POST))
-                .andRespond(withStatus(org.springframework.http.HttpStatus.CREATED).contentType(MediaType.APPLICATION_JSON).body("{\"id\":\"created-id\"}"));
-        assertThat(graph.request(account,HttpMethod.POST,"/v1.0/me/mailFolders",Map.of("displayName","Fixture")).path("id").asText()).isEqualTo("created-id");
-        assertThat(graph.request(account,HttpMethod.POST,"/v1.0/me/mailFolders/inbox/messageRules",Map.of()).path("id").asText()).isEqualTo("created-id");server.verify();
+        String base = "https://graph.microsoft.com/v1.0/me/mailFolders";
+        server.expect(requestTo(org.hamcrest.Matchers.startsWith(base + "?"))).andExpect(method(HttpMethod.GET))
+            .andRespond(withSuccess("{\"value\":[]}", MediaType.APPLICATION_JSON));
+        server.expect(requestTo(base)).andExpect(method(HttpMethod.POST))
+            .andExpect(jsonPath("$.displayName").value("Offers"))
+            .andRespond(withStatus(org.springframework.http.HttpStatus.CREATED).contentType(MediaType.APPLICATION_JSON)
+                .body("{\"id\":\"folder-17\"}"));
+        server.expect(requestTo(base + "/inbox/messageRules")).andExpect(method(HttpMethod.POST))
+            .andExpect(jsonPath("$.actions.moveToFolder").value("folder-17"))
+            .andExpect(jsonPath("$.conditions.fromAddresses[0].emailAddress.address").value("offers@example.test"))
+            .andRespond(withStatus(org.springframework.http.HttpStatus.CREATED).contentType(MediaType.APPLICATION_JSON)
+                .body("{\"id\":\"rule-23\"}"));
+
+        var provider = new com.tidymail.rules.OutlookRuleProvider(graph, new com.fasterxml.jackson.databind.ObjectMapper());
+        var rule = new com.tidymail.rules.RuleDefinition("File offers", java.util.List.of("offers@example.test"),
+                "", "", "ORGANIZE", "Offers", false, "", "NEW");
+        var prepared = provider.prepare(account, provider.compile(account, rule, java.util.List.of()));
+        assertThat(provider.create(account, prepared)).isEqualTo("rule-23");
+        server.verify();
     }
 
     @Test void transientAuthorizationFailureCanRetryBecauseNoGraphRequestWasSent() {

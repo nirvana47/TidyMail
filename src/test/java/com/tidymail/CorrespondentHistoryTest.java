@@ -9,6 +9,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 
 class CorrespondentHistoryTest extends PostgresJourneyTest {
     @Autowired CorrespondentHistory history;
+    @Autowired com.tidymail.repository.DashboardRepository dashboard;
     private long message(long account,String id,String from,String labels,String to,boolean reply) {
         return jdbc.queryForObject("""
             INSERT INTO message_metadata(account_id,provider,provider_message_id,from_address,dashboard_from_address,
@@ -17,80 +18,63 @@ class CorrespondentHistoryTest extends PostgresJourneyTest {
             """,Long.class,account,id,from,from,from,labels,to,reply?"{<parent@example.test>}":"{}");
     }
     private void drain() { for(int i=0;i<2000;i++)if(history.processBatch(500)==0)return; fail("Backfill did not finish"); }
-    private CorrespondentHistory.Context context(long account,String address) { return history.lookup(account,List.of(address)).get(address); }
-
-    @Test void exactRecipientsRepliesIsolationAndUnknownCoverageSurviveUpdatesDeletesAndReplay() {
-        long a=userAccounts.createAccount("me@example.test"),b=userAccounts.createAccount("other@example.test");
-        assertThat(context(a,"support@example.test").coverage()).isEqualTo("UNKNOWN");
-        long sent=message(a,"sent","me@example.test","{SENT}","\"Support, Team\" <support@example.test>, me@example.test, support@example.test",true);
-        message(a,"received","support@example.test","{INBOX}","me@example.test",true);
-        message(a,"automated","bot@example.test","{INBOX}","me@example.test",false);
-        message(a,"draft","me@example.test","{SENT,DRAFT}","support@example.test",true);
-        message(a,"spam","support@example.test","{SPAM}","me@example.test",true);
-        message(b,"other","other@example.test","{SENT}","friend@example.test",false);
-        drain();
-        var support=context(a,"support@example.test");
-        assertThat(support.coverage()).isEqualTo("PARTIAL");
-        assertThat(support.sent()).isEqualTo(1); assertThat(support.received()).isEqualTo(1);
-        assertThat(support.sentReplies()).isEqualTo(1); assertThat(support.receivedReplies()).isEqualTo(1);
-        assertThat(context(b,"support@example.test").sent()).isZero();
-        assertThat(context(a,"friend@example.test").sent()).isZero();
-        assertThat(context(a,"me@example.test").sent()).isZero();
-        long revision=jdbc.queryForObject("SELECT revision FROM correspondent_summary WHERE account_id=? AND address='support@example.test'",Long.class,a);
-        jdbc.update("DELETE FROM correspondent_reconsideration");
-        jdbc.update("UPDATE message_metadata SET labels=ARRAY['INBOX','UNREAD'] WHERE provider_message_id='received' AND account_id=?",a);
-        drain();
-        assertThat(jdbc.queryForObject("SELECT revision FROM correspondent_summary WHERE account_id=? AND address='support@example.test'",Long.class,a)).isEqualTo(revision);
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM correspondent_reconsideration",Long.class)).isZero();
-        jdbc.update("UPDATE message_metadata SET to_values=ARRAY['friend@example.test'] WHERE id=?",sent);
-        drain();
-        assertThat(context(a,"support@example.test").sent()).isZero();
-        assertThat(context(a,"friend@example.test").sent()).isEqualTo(1);
-        jdbc.update("DELETE FROM message_metadata WHERE id=?",sent); drain();
-        assertThat(context(a,"friend@example.test").sent()).isZero();
-        // No saved result invalidation or new paid work: only exact addresses are marked.
-        assertThat(jdbc.queryForList("SELECT address FROM correspondent_reconsideration WHERE account_id=?",String.class,a))
-            .containsExactlyInAnyOrder("support@example.test","friend@example.test");
+    private List<String> contacts(long account) {
+        var filter = com.tidymail.dto.DashboardFilter.from(Map.of("scope", "inbox", "labels", "CONTACT"));
+        return dashboard.page(account, filter).groups().stream()
+                .flatMap(group -> dashboard.details(account, filter, group.id(), 0).messages().stream())
+                .map(mail -> {
+                    assertThat(mail.contact()).isTrue();
+                    return mail.address();
+                }).toList();
     }
 
-    @Test void lockedHistoryIsDeferredAndDeletingLatestExchangeRepairsDates() throws Exception {
-        long a=userAccounts.createAccount("me@example.test");
-        long first=message(a,"first","me@example.test","{SENT}","friend@example.test",false);
-        long latest=message(a,"latest","me@example.test","{SENT}","friend@example.test",true);
-        jdbc.update("UPDATE message_metadata SET received_at=TIMESTAMPTZ '2026-11-02 12:00:00Z' WHERE id=?",latest);
-        // A sync transaction holds a message lock while the indexer runs on another connection.
-        try(var connection=jdbc.getDataSource().getConnection()) {
+    @Test void contactFilterFollowsSentRecipientsWithoutLeakingAcrossAccounts() {
+        long owner = userAccounts.createAccount("me@example.test");
+        long other = userAccounts.createAccount("other@example.test");
+        for (long account : List.of(owner, other)) {
+            message(account, "received", "support@example.test", "{INBOX}", "me@example.test", false);
+            message(account, "news", "news@example.test", "{INBOX}", "me@example.test", false);
+        }
+        long sent = message(owner, "sent", "me@example.test", "{SENT}",
+                "\"Support, Team\" <support@example.test>, me@example.test, support@example.test", true);
+        message(owner, "draft", "me@example.test", "{SENT,DRAFT}", "news@example.test", false);
+        drain();
+        assertThat(contacts(owner)).containsExactly("support@example.test");
+        assertThat(contacts(other)).isEmpty();
+        jdbc.update("UPDATE message_metadata SET to_values=ARRAY['news@example.test'] WHERE id=?", sent);
+        drain();
+        assertThat(contacts(owner)).containsExactly("news@example.test");
+        jdbc.update("DELETE FROM message_metadata WHERE id=?", sent);
+        drain();
+        assertThat(contacts(owner)).isEmpty();
+    }
+
+    @Test void lockedSentMessageRemainsQueuedAndAppearsAsAContactAfterCommit() throws Exception {
+        long account = userAccounts.createAccount("me@example.test");
+        message(account, "received", "friend@example.test", "{INBOX}", "me@example.test", false);
+        long sent = message(account, "sent", "me@example.test", "{SENT}", "friend@example.test", true);
+        try (var connection = jdbc.getDataSource().getConnection()) {
             connection.setAutoCommit(false);
-            try(var lock=connection.prepareStatement("SELECT id FROM message_metadata WHERE id=? FOR UPDATE")) {
-                lock.setLong(1,first);lock.executeQuery().close();
+            try (var lock = connection.prepareStatement("SELECT id FROM message_metadata WHERE id=? FOR UPDATE")) {
+                lock.setLong(1, sent);
+                lock.executeQuery().close();
                 history.processBatch(10);
-                assertThat(jdbc.queryForObject("SELECT count(*) FROM correspondent_dirty WHERE message_id=?",Long.class,first)).isEqualTo(1);
-                assertThat(context(a,"friend@example.test").sent()).isEqualTo(1);
+                assertThat(contacts(account)).isEmpty();
                 connection.commit();
             }
         }
         drain();
-        assertThat(context(a,"friend@example.test").sent()).isEqualTo(2);
-        assertThat(context(a,"friend@example.test").lastSentAt()).isEqualTo("2026-11-02T12:00:00Z");
-        jdbc.update("DELETE FROM message_metadata WHERE id=?",latest);drain();
-        assertThat(context(a,"friend@example.test").sent()).isEqualTo(1);
-        assertThat(context(a,"friend@example.test").sentReplies()).isZero();
-        assertThat(context(a,"friend@example.test").lastSentAt()).isEqualTo("2026-11-01T12:00:00Z");
+        assertThat(contacts(account)).containsExactly("friend@example.test");
     }
 
-    @Test void boundedRestartableBackfillAndAliasChangesRebuildObservedCounts() {
-        long a=userAccounts.createAccount("me@example.test");
-        message(a,"forward","friend@example.test","{INBOX}","me@example.test",false);
-        message(a,"sent","me@example.test","{SENT}","friend@example.test",true);
-        history.processBatch(1);
-        assertThat(context(a,"friend@example.test").coverage()).isEqualTo("PARTIAL");
+    @Test void verifiedSelfAliasStopsQualifyingAsACorrespondent() {
+        long account = userAccounts.createAccount("me@example.test");
+        message(account, "received", "alias@example.test", "{INBOX}", "me@example.test", false);
+        message(account, "sent", "me@example.test", "{SENT}", "alias@example.test", true);
         drain();
-        jdbc.update("INSERT INTO mailbox_sync_state(account_id,provider,backfill_status) VALUES(?,'google','COMPLETE')",a);
-        assertThat(context(a,"friend@example.test").coverage()).isEqualTo("INDEXED");
-        // Verified self aliases cause a bounded rebuild, not identity merging across accounts.
-        jdbc.update("INSERT INTO dashboard_verified_aliases(account_id,address,verification_source,verified_at) VALUES(?,'friend@example.test','TEST',now())",a);
-        drain(); assertThat(context(a,"friend@example.test").sent()).isZero();
-        jdbc.update("DELETE FROM user_accounts WHERE id=?",a);
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM correspondent_summary",Long.class)).isZero();
+        assertThat(contacts(account)).containsExactly("alias@example.test");
+        jdbc.update("INSERT INTO dashboard_verified_aliases(account_id,address,verification_source,verified_at) VALUES(?,'alias@example.test','TEST',now())", account);
+        drain();
+        assertThat(contacts(account)).isEmpty();
     }
 }

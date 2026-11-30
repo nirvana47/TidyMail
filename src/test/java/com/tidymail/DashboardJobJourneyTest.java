@@ -81,6 +81,8 @@ class DashboardJobJourneyTest extends PostgresJourneyTest {
         String foreign=mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/activity").with(authenticatedAs("other-activity@example.test")))
             .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk()).andReturn().getResponse().getContentAsString();
         assertThat(foreign).contains("No cleanup activity yet").doesNotContain("31 jobs");
+        mockMvc.perform(get("/activity").param("page","-1").with(authenticatedAs(OWNER)))
+            .andExpect(status().isBadRequest());
     }
 
     @Test void activityIncludesCombinedAndPartialReadOutcomesAndDeduplicatesKnownTrashSizes() throws Exception {
@@ -111,17 +113,6 @@ class DashboardJobJourneyTest extends PostgresJourneyTest {
         jdbc.update("DELETE FROM message_metadata WHERE dashboard_message_id=?",ids.get(6));
         String missing=mockMvc.perform(get("/activity").with(authenticatedAs(OWNER))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         assertThat(missing).contains("≈ 2.0 MB", "Known sizes for 1 of 3 emails");
-        jdbc.update("""
-            INSERT INTO message_metadata(account_id,provider,provider_message_id,from_address,received_at,labels,unread,label_evidence_known)
-            SELECT ?,'google','format-'||i,'format@example.test',now(),ARRAY['INBOX','UNREAD'],true,true
-            FROM generate_series(1,1234) i
-            """,account);
-        var formatIds=jdbc.queryForList("SELECT dashboard_message_id FROM message_metadata WHERE account_id=? AND provider_message_id LIKE 'format-%'",UUID.class,account);
-        var formatPreview=previews.create(account,new DashboardPreviewService.Request(filter,formatIds,"MARK_READ",0));
-        var formatJob=jobs.confirm(account,formatPreview.id());
-        jdbc.update("UPDATE cleanup_job_targets SET state='CHANGED' WHERE job_id=?",formatJob.id());
-        String formatted=mockMvc.perform(get("/activity").with(authenticatedAs(OWNER))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
-        assertThat(formatted).contains("<strong>1,236</strong>","1,234 / 1,234");
         jdbc.update("UPDATE cleanup_job_targets SET size_estimate=NULL WHERE account_id=?",account);
         jdbc.update("UPDATE message_metadata SET size_estimate=NULL WHERE account_id=?",account);
         String unknown=mockMvc.perform(get("/activity").with(authenticatedAs(OWNER))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();

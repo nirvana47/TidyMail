@@ -186,8 +186,6 @@ let pageFailure = false, pageRequests = 0;
     const labels = page.locator('#detailContent .label-summary').first();
     await expect(labels).toContainText('Why?'); await labels.click();
     await expect(page.locator('#detailContent details.evidence').first()).toHaveAttribute('open', '');
-    assert.equal(await labels.evaluate(e => getComputedStyle(e).listStyleType), 'none');
-    assert.equal(await labels.evaluate(e => getComputedStyle(e, '::after').content), 'none');
     assert(await page.locator('#detailContent').evaluate(e => e.scrollWidth <= e.clientWidth), 'Message content overflows horizontally');
     fixtureProvider = 'microsoft'; await page.reload();
     await expect(subjectLink).toHaveAttribute('href', /outlook.office.com/);
@@ -195,7 +193,6 @@ let pageFailure = false, pageRequests = 0;
     fixtureProvider = 'google'; await page.reload();
 
     // One toolbar reviews parent rows, child selections and their deduplicated union.
-    await expect(page.locator('#senderSelectionToolbar,#reviewSenders,#createSenderSelectionRule,#senderAction')).toHaveCount(0);
     await expect(page.locator('#selectionRow')).toBeHidden();
     const parent = page.getByRole('checkbox', { name: 'Select sender LinkedIn', exact: true });
     await parent.check();

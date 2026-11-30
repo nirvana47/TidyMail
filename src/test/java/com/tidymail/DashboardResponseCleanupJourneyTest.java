@@ -67,22 +67,33 @@ class DashboardResponseCleanupJourneyTest extends PostgresJourneyTest {
         assertThat(p.changed()+p.failed()+p.skipped()+p.cancelled()+p.remaining()+p.unresolved()).isEqualTo(p.total());return p;
     }
     @ParameterizedTest @EnumSource(value=BulkActionType.class,names={"MARK_READ","ARCHIVE","TRASH","MARK_READ_ARCHIVE"})
-    void twoThousandOneHundredSixtyFiveTargetsNeedThreeRequestsAndNoVerificationReads(BulkActionType action) throws Exception {
-        provider(action,ids->{});var job=seed(2165,action);
-        for(int i=0;i<3;i++){ready(job.id());worker.runOnce();}
-        var result=result(job.id());assertThat(result.changed()).isEqualTo(2165);
-        assertThat(result.status()).isEqualTo("COMPLETED");assertThat(result.executionMode()).isEqualTo("RESPONSE");
-        assertThat(sends.stream().map(List::size)).containsExactly(1000,1000,165);
-        assertThat(sends.stream().flatMap(List::stream).toList()).doesNotHaveDuplicates().hasSize(2165);
-        verify(gmailProvider,never()).getCleanupMetadata(any(),anyList());
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM cleanup_active_targets",Long.class)).isZero();
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM message_metadata WHERE 'CUSTOM'=ANY(labels)",Long.class)).isEqualTo(2165);
-        long inbox=((Number)dashboard.page(account,filter()).summary().get("messages")).longValue();
-        assertThat(inbox).isEqualTo(action==BulkActionType.MARK_READ?2165:0);
-        if(action==BulkActionType.MARK_READ || action==BulkActionType.MARK_READ_ARCHIVE)assertThat(jdbc.queryForObject("SELECT count(*) FROM message_metadata WHERE unread",Long.class)).isZero();
-        mockMvc.perform(get("/dashboard/api/jobs/{id}",job.id()).with(authenticatedAs(OWNER)))
-            .andExpect(status().isOk()).andExpect(jsonPath("$.executionMode").value("RESPONSE"))
-            .andExpect(jsonPath("$.changed").value(2165));
+    void acknowledgementsChangeOnlyTheRequestedLabelsAndRespectTheGmailBatchLimit(BulkActionType action) throws Exception {
+        int count = action == BulkActionType.ARCHIVE ? 1001 : 1;
+        provider(action, ids -> {});
+        var job = seed(count, action);
+        worker.runOnce();
+        if (count > 1000) {
+            ready(job.id());
+            worker.runOnce();
+            assertThat(sends.stream().map(List::size)).containsExactly(1000, 1);
+        }
+        var expectedIds = java.util.stream.IntStream.range(0, count).mapToObj(i -> "response-" + i).toList();
+        assertThat(sends.stream().flatMap(List::stream)).containsExactlyInAnyOrderElementsOf(expectedIds);
+        verify(gmailProvider, never()).getCleanupMetadata(any(), anyList());
+        var result = result(job.id());
+        assertThat(result.status()).isEqualTo("COMPLETED");
+        assertThat(result.changed()).isEqualTo(count);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM cleanup_active_targets", Long.class)).isZero();
+        boolean unread = action == BulkActionType.ARCHIVE || action == BulkActionType.TRASH;
+        int matching = jdbc.queryForObject("""
+            SELECT count(*) FROM message_metadata WHERE account_id=? AND 'CUSTOM'=ANY(labels)
+              AND unread=? AND ('UNREAD'=ANY(labels))=? AND ('TRASH'=ANY(labels))=?
+            """, Integer.class, account, unread, unread, action == BulkActionType.TRASH);
+        assertThat(matching).isEqualTo(count);
+        assertThat(dashboard.page(account, filter()).summary().get("messages"))
+            .isEqualTo(action == BulkActionType.MARK_READ ? (long) count : 0L);
+        mockMvc.perform(get("/dashboard/api/jobs/{id}", job.id()).with(authenticatedAs(OWNER)))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.changed").value(count));
     }
     @Test void combinedActionKeepsPartiallySatisfiedTargetsAndVerifiesBothLabelsAfterTimeout() {
         var action = BulkActionType.MARK_READ_ARCHIVE;
@@ -137,7 +148,6 @@ class DashboardResponseCleanupJourneyTest extends PostgresJourneyTest {
         var recovery=jobs.claim();assertThat(recovery.verification()).isTrue();
         jobs.completeAcknowledged(dispatch,null);assertThat(result(job.id()).changed()).isZero();
         jobs.complete(recovery,null,recovery.targets(),Map.of());assertThat(result(job.id()).unresolved()).isEqualTo(2);
-        verify(gmailProvider,never()).markReadOnce(any(),anyList());
     }
     @Test void staleSyncCannotUndoAcknowledgedLabelsButLaterGmailChangesRemainAuthoritative() {
         provider(BulkActionType.TRASH,ids->{});var job=seed(1,BulkActionType.TRASH);

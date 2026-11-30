@@ -26,8 +26,7 @@ class Phase9ActionScopeTest {
 
             assertThat(canonical.messageIds()).containsExactly("m-1", "m-2");
             assertThat(canonical.scopeHash())
-                .isEqualTo("555241e523db980dd4a305a18cee10494f54e7735770e4ab3d3eeac1ca47ab45")
-                .matches("[0-9a-f]{64}");
+                .isEqualTo("555241e523db980dd4a305a18cee10494f54e7735770e4ab3d3eeac1ca47ab45");
             assertThat(hasher.canonicalize(
                 7L, "ARCHIVE", "SENDER_ADDRESS", List.of("m-1", "m-2")).scopeHash())
                 .isEqualTo(canonical.scopeHash());

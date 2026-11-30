@@ -53,20 +53,21 @@ class DashboardJourneyTest extends PostgresJourneyTest {
         return new DashboardFilter(scope, search, "", "", "UTC", 0);
     }
 
-    @ParameterizedTest
-    @ValueSource(ints = {10, 20, 50})
-    void senderPageSizesCoverEverySenderWithoutOverlap(int size) throws Exception {
+    @Test
+    void senderPageSizesCoverEverySenderWithoutOverlap() throws Exception {
         for (int i = 0; i < 53; i++)
             message("paging-" + i, "sender" + i + "@example.test", List.of("INBOX"), true, List.of(), false, NOW);
         for (String groupBy : List.of("current", "address")) {
-            var seen = new HashSet<UUID>();
-            for (int page = 0; page * size < 53; page++) {
-                var result = dashboard.page(account, DashboardFilter.from(Map.of(
-                        "pageSize", String.valueOf(size), "page", String.valueOf(page), "groupBy", groupBy)));
-                assertThat(result.groups()).hasSize(Math.min(size, 53 - page * size));
-                for (var group : result.groups()) assertThat(seen.add(group.id())).isTrue();
+            for (int size : List.of(10, 20, 50)) {
+                var seen = new HashSet<UUID>();
+                for (int page = 0; page * size < 53; page++) {
+                    var result = dashboard.page(account, DashboardFilter.from(Map.of(
+                            "pageSize", String.valueOf(size), "page", String.valueOf(page), "groupBy", groupBy)));
+                    assertThat(result.groups()).hasSize(Math.min(size, 53 - page * size));
+                    for (var group : result.groups()) assertThat(seen.add(group.id())).isTrue();
+                }
+                assertThat(seen).hasSize(53);
             }
-            assertThat(seen).hasSize(53);
         }
         mockMvc.perform(get("/dashboard/api/page").with(authenticatedAs(OWNER)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.groups.length()").value(10));
@@ -90,18 +91,48 @@ class DashboardJourneyTest extends PostgresJourneyTest {
         assertThat(html).contains("(" + OWNER + ")", "href=\"/activity/sync\"");
     }
 
+    @Autowired com.tidymail.repository.MessageMetadataSyncRepository syncStore;
+    @Autowired com.tidymail.job.DashboardCleanupWorker cleanupWorker;
+
     @Test
-    void gmailDetailsLinkToTheExactMessageInTheConnectedAccount() {
-        message("18c123abc456def0", "sender@example.test", List.of("INBOX"), true, List.of(), true, NOW);
-        jdbc.update("UPDATE message_metadata SET provider_thread_id='different-thread' WHERE account_id=?", account);
-        var group = dashboard.page(account, filter("inbox", "")).groups().getFirst();
-        var detail = dashboard.details(account, filter("inbox", ""), group.id(), 0);
-        assertThat(detail.messages()).singleElement().satisfies(message -> {
-            assertThat(message.gmailWebLink()).isEqualTo(
+    void gmailDetailsLinkAndConfirmedArchiveIdentifyOneMessageInTheConnectedAccount() throws Exception {
+        long other = userAccounts.createAccount("second-mailbox@example.test");
+        SimilarGmailMessages.index(syncStore, account, other);
+        var inbox = filter("inbox", "");
+        var group = dashboard.page(account, inbox).groups().getFirst();
+        var detail = dashboard.details(account, inbox, group.id(), 0);
+        assertThat(detail.messages()).extracting(DashboardRepository.Message::receivedAt)
+                .containsExactly(NOW, NOW.minusSeconds(86400));
+        var selected = detail.messages().getLast();
+        assertThat(selected.address()).isEqualTo("billing@example.test");
+        assertThat(selected.subject()).isEqualTo("Indexed statement");
+        assertThat(selected.gmailWebLink()).isEqualTo(
                 "https://mail.google.com/mail/?authuser=dashboard%40example.test#all/18c123abc456def0");
-            assertThat(message.outlookWebLink()).isNull();
-        });
+        assertThat(selected.outlookWebLink()).isNull();
+
+        var response = mockMvc.perform(post("/dashboard/api/previews").with(authenticatedAs(OWNER)).with(csrfToken())
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(
+                    new DashboardPreviewService.Request(inbox, List.of(selected.id()), "ARCHIVE", 0))))
+                .andExpect(status().isOk()).andReturn().getResponse();
+        var preview = json.readTree(response.getContentAsByteArray()).get("id").asText();
+        mockMvc.perform(get("/dashboard/api/previews/{id}/targets", preview).with(authenticatedAs(OWNER)))
+                .andExpect(jsonPath("$.rows.length()").value(1))
+                .andExpect(jsonPath("$.rows[0].message_id").value(selected.id().toString()))
+                .andExpect(jsonPath("$.rows[0].sender_address").value("billing@example.test"))
+                .andExpect(jsonPath("$.rows[0].subject_header").value("Indexed statement"));
         verifyNoInteractions(gmailProvider, outlookProvider);
+        mockMvc.perform(post("/dashboard/api/jobs").with(authenticatedAs(OWNER)).with(csrfToken())
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(Map.of("preview", preview))))
+                .andExpect(status().isOk());
+        cleanupWorker.runOnce();
+        org.mockito.Mockito.verify(gmailProvider).cleanupOnce(org.mockito.ArgumentMatchers.argThat(a -> a.getId() == account),
+                org.mockito.ArgumentMatchers.eq(List.of("18c123abc456def0")),
+                org.mockito.ArgumentMatchers.eq(com.tidymail.mail.BulkActionType.ARCHIVE));
+        org.mockito.Mockito.verifyNoMoreInteractions(gmailProvider);
+        assertThat(jdbc.queryForList("SELECT provider_message_id FROM message_metadata WHERE account_id=? AND 'INBOX'=ANY(labels)",
+                String.class, account)).containsExactly("18c123abc456def1");
+        assertThat(jdbc.queryForList("SELECT provider_message_id FROM message_metadata WHERE account_id=? AND 'INBOX'=ANY(labels)",
+                String.class, other)).containsExactly("18c123abc456def0");
     }
 
     @Test
@@ -182,7 +213,7 @@ class DashboardJourneyTest extends PostgresJourneyTest {
         }
         String brian = "Brian@clickup.example", ryan = "Ryan@clickup.example";
         String list = "ClickUp <notifications.clickup.example>";
-        listMessage("brian-list", brian, list);
+        var brianList = listMessage("brian-list", brian, list);
         listMessage("ryan-list", ryan, list);
         var brianDirect = message("brian-direct", brian, List.of("INBOX"), true, List.of(), true, NOW);
         message("brian-archived", brian, List.of(), true, List.of(), false, NOW);
@@ -239,7 +270,7 @@ class DashboardJourneyTest extends PostgresJourneyTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.messages.length()").value(2));
         var ids = dashboard.selection(account, drilldown, List.of(brianGroup.id()), null, current.revision())
                 .stream().map(DashboardRepository.Selected::id).toList();
-        assertThat(ids).hasSize(2).contains(brianDirect);
+        assertThat(ids).containsExactlyInAnyOrder(brianList, brianDirect);
         var preview = mockMvc.perform(post("/dashboard/api/previews").with(auth).with(csrfToken())
                 .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(
                         new DashboardPreviewService.Request(drilldown, ids, "MARK_READ", current.revision()))))
@@ -346,14 +377,20 @@ class DashboardJourneyTest extends PostgresJourneyTest {
     void organizationGroupsCombineChaseSubdomainsAndKeepExactSelections() throws Exception {
         var addresses = List.of("no.reply.alerts@chase.com", "no-reply@alertsp.chase.com",
                 "Chase@e.chase.com", "chase@email.chase.com", "Chase@notify.chase.com");
-        int[] counts = { 53, 37, 21, 5, 1 };
-        for (int a = 0; a < addresses.size(); a++)
-            for (int i = 0; i < counts[a]; i++)
-                message("chase-" + a + "-" + i, addresses.get(a), List.of("INBOX"), true, List.of(), a == 0 && i < 2,
-                        NOW);
+        var parentIds = new ArrayList<UUID>();
+        var addressIds = new ArrayList<UUID>();
+        for (int a = 0; a < addresses.size(); a++) {
+            int count = a == 0 || a == 2 ? 2 : 1;
+            for (int i = 0; i < count; i++) {
+                UUID id = message("chase-" + a + "-" + i, addresses.get(a), List.of("INBOX"), true, List.of(), a == 0, NOW);
+                parentIds.add(id);
+                if (a == 2) addressIds.add(id);
+            }
+        }
+        message("unrelated", "offers@other.example", List.of("INBOX"), true, List.of(), true, NOW);
         var query = filter("inbox", "chase.com");
         var result = dashboard.page(account, query);
-        assertThat(result.summary()).containsEntry("messages", 117L).containsEntry("unread", 2L).containsEntry("groups",
+        assertThat(result.summary()).containsEntry("messages", 7L).containsEntry("unread", 2L).containsEntry("groups",
                 1L);
         var group = result.groups().getFirst();
         assertThat(group.label()).isEqualTo("chase.com");
@@ -362,26 +399,23 @@ class DashboardJourneyTest extends PostgresJourneyTest {
         mockMvc.perform(get("/dashboard/api/groups/{group}/addresses", group.id()).with(authenticatedAs(OWNER))
                 .param("q", addresses.get(2)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.addresses.length()").value(1))
-                .andExpect(jsonPath("$.addresses[0].messages").value(21))
+                .andExpect(jsonPath("$.addresses[0].messages").value(2))
                 .andExpect(jsonPath("$.addresses[0].unread").value(0))
-                .andExpect(jsonPath("$.revision").value(result.revision()))
-                .andExpect(jsonPath("$.messages").doesNotExist()).andExpect(jsonPath("$.units").doesNotExist())
-                .andExpect(jsonPath("$.recommendations").doesNotExist());
-        // Manual grouping inspection is retired; normal addresses/details remain available.
-        mockMvc.perform(get("/dashboard/api/groups/{group}/grouping", group.id()).with(authenticatedAs(OWNER)))
-                .andExpect(status().isNotFound());
+                .andExpect(jsonPath("$.revision").value(result.revision()));
         userAccounts.createAccount("group-reader@example.test");
-        for (String suffix : List.of("", "/addresses", "/grouping"))
+        for (String suffix : List.of("", "/addresses"))
             mockMvc.perform(get("/dashboard/api/groups/" + group.id() + suffix)
                     .with(authenticatedAs("group-reader@example.test"))).andExpect(status().isNotFound());
         verifyNoInteractions(gmailProvider);
-        assertThat(dashboard.selection(account, query, List.of(group.id()), null, 0)).hasSize(117);
-        assertThat(dashboard.selection(account, query, List.of(group.id()), addresses.get(2), 0)).hasSize(21);
+        assertThat(dashboard.selection(account, query, List.of(group.id()), null, 0)).extracting(DashboardRepository.Selected::id)
+                .containsExactlyInAnyOrderElementsOf(parentIds);
+        assertThat(dashboard.selection(account, query, List.of(group.id()), addresses.get(2), 0)).extracting(DashboardRepository.Selected::id)
+                .containsExactlyInAnyOrderElementsOf(addressIds);
         var preview = previews.create(account, new DashboardPreviewService.Request(query,
                 dashboard.selection(account, query, List.of(group.id()), null, 0).stream()
                         .map(DashboardRepository.Selected::id).toList(),
                 "MARK_READ", 0));
-        assertThat(preview.selected()).isEqualTo(117);
+        assertThat(preview.selected()).isEqualTo(7);
         assertThat(preview.effective()).isEqualTo(2);
         verifyNoInteractions(gmailProvider, outlookProvider);
     }
@@ -498,7 +532,7 @@ class DashboardJourneyTest extends PostgresJourneyTest {
     }
 
     @Test
-    void routesRequireOwnershipCsrfAndRenderTheApprovedDashboard() throws Exception {
+    void routesEnforceOwnershipCsrfAndPrivateResponses() throws Exception {
         UUID id = message("owned", "owned@example.test", List.of("INBOX"), true, List.of(), true, NOW);
         long other = userAccounts.createAccount("other@example.test");
         UUID foreign = UUID.randomUUID();
@@ -506,7 +540,6 @@ class DashboardJourneyTest extends PostgresJourneyTest {
                 "INSERT INTO message_metadata(account_id,provider,provider_message_id,dashboard_message_id,labels) VALUES(?,'google','foreign',?,ARRAY['INBOX'])",
                 other, foreign);
         mockMvc.perform(get("/dashboard").with(authenticatedAs(OWNER))).andExpect(status().isOk())
-                .andExpect(content().string(org.hamcrest.Matchers.containsString("Review email action")))
                 .andExpect(header().string("Cache-Control", "no-store"));
         var body = json.writeValueAsString(
                 new DashboardPreviewService.Request(filter("all", ""), List.of(foreign), "ARCHIVE", 0));
@@ -641,8 +674,8 @@ class DashboardJourneyTest extends PostgresJourneyTest {
         return insert(id, from, identity, labels, known, delivered, unread, at);
     }
 
-    void listMessage(String id, String from, String list) {
-        insert(id, from, DashboardIdentity.parse(List.of(from), List.of(list), id), List.of("INBOX"), true, List.of(),
+    UUID listMessage(String id, String from, String list) {
+        return insert(id, from, DashboardIdentity.parse(List.of(from), List.of(list), id), List.of("INBOX"), true, List.of(),
                 true, NOW);
     }
 

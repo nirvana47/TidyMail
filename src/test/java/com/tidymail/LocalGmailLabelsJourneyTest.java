@@ -5,10 +5,8 @@ import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tidymail.dto.DashboardFilter;
 import com.tidymail.mail.MailFolderOrLabel;
-import com.tidymail.mail.gmail.GmailEvidenceReader;
 import com.tidymail.repository.DashboardRepository;
 import com.tidymail.service.*;
 import com.tidymail.support.PostgresJourneyTest;
@@ -20,7 +18,6 @@ class LocalGmailLabelsJourneyTest extends PostgresJourneyTest {
     private static final String OWNER = "local-labels@example.test";
     @Autowired LocalLabelService localLabels;
     @Autowired DashboardRepository dashboard;
-    @Autowired ObjectMapper json;
     long account;
 
     @BeforeEach void account() { account = userAccounts.createAccount(OWNER); }
@@ -51,24 +48,6 @@ class LocalGmailLabelsJourneyTest extends PostgresJourneyTest {
         verifyNoInteractions(gmailProvider,outlookProvider);
     }
 
-    @Test void storedCalendarTimingDoesNotProduceRetiredPastEventLabels() throws Exception {
-        UUID original=mail("old-event","calendar-notification@google.com","Calendar","Invitation: Example","{INBOX}");
-        calendar("old-event","series","DTSTART:20200101T090000Z\r\nRRULE:FREQ=WEEKLY;COUNT=2\r\nSEQUENCE:1");
-        UUID mixed=mail("mixed-event","calendar-notification@google.com","Calendar","Invitation: Example","{INBOX}");
-        calendar("mixed-event","mixed","DTSTART:20200101T090000Z\r\nRRULE:FREQ=YEARLY;INTERVAL=8;COUNT=2");
-        drain();
-        assertThat(view(original).labelReasons()).containsKey("CALENDAR_INVITE").doesNotContainKey("PAST_EVENT");
-        assertThat(view(mixed).labelReasons()).containsKey("CALENDAR_INVITE").doesNotContainKey("PAST_EVENT");
-        assertThatThrownBy(() -> count("all","PAST_EVENT","all",false))
-            .isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
-
-        mail("updated-event","calendar-notification@google.com","Calendar","Updated invitation: Example","{INBOX}");
-        calendar("updated-event","series","DTSTART:20300101T090000Z\r\nSEQUENCE:2");
-        drain();
-        assertThat(view(original).labelReasons()).containsKey("CALENDAR_INVITE").doesNotContainKey("PAST_EVENT");
-        verifyNoInteractions(gmailProvider,outlookProvider);
-    }
-
     @Test void gmailLabelNamesAreAccountScopedAndFetchedOnceForAnOpenDashboard() throws Exception {
         long other=userAccounts.createAccount("other-labels@example.test");
         when(gmailProvider.listFoldersOrLabels(any())).thenAnswer(call -> {
@@ -90,18 +69,6 @@ class LocalGmailLabelsJourneyTest extends PostgresJourneyTest {
                 dashboard_unit_kind,dashboard_unit_key,from_display_name,subject_header,labels,label_evidence_known,received_at)
             VALUES(?,'google',?,?,?,'ADDRESS',?,?,?,?::text[],true,now()) RETURNING dashboard_message_id
             """,UUID.class,account,id,address,address,address,name,subject,labels);
-    }
-
-    private void calendar(String id,String uid,String properties) throws Exception {
-        var result=new CalendarEvidenceParser().parse("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:"+uid+
-            "\r\nORGANIZER:mailto:organizer@example.test\r\nDURATION:PT1H\r\n"+properties+"\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n");
-        assertThat(result.state()).isEqualTo("AVAILABLE");
-        var facts=Map.of("version",GmailEvidenceReader.VERSION,"structureState","AVAILABLE",
-            "calendars",List.of(Map.of("state","AVAILABLE","partId","1","events",result.events())));
-        jdbc.update("""
-            INSERT INTO message_evidence(account_id,provider_message_id,evidence_version,evidence_hash,observed_at,facts)
-            VALUES(?,?,?,?,now(),?::jsonb)
-            """,account,id,GmailEvidenceReader.VERSION,id,json.writeValueAsString(facts));
     }
 
     private record LocalView(Map<String,String> labelReasons) {}

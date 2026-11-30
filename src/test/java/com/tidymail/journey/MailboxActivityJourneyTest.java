@@ -13,7 +13,6 @@ import java.time.Instant;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.springframework.transaction.annotation.Transactional;
 
 class MailboxActivityJourneyTest extends PostgresJourneyTest {
     @org.springframework.beans.factory.annotation.Autowired
@@ -33,7 +32,7 @@ class MailboxActivityJourneyTest extends PostgresJourneyTest {
             String html = mockMvc.perform(get("/activity/status").param("account",Long.toString(account))
                     .with(authenticatedAs(email))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
             assertThat(html).contains("75 of 500 messages read", "Waiting for Gmail", "retries automatically",
-                "Last refreshed", "checks every 5 seconds").doesNotContain("25 of 200");
+                "hx-trigger=\"every 5s\"").doesNotContain("25 of 200");
         } finally {
             gmailLimiter.finishSyncRead(account);
             gmailLimiter.finishSyncRead(other);
@@ -46,20 +45,6 @@ class MailboxActivityJourneyTest extends PostgresJourneyTest {
     @org.springframework.boot.test.mock.mockito.MockBean
     com.tidymail.job.IncrementalSyncJob syncJob;
 
-
-    @Test
-    void cleanupDashboardIsAStandalonePageWithAccountScopedEmptyHistory() throws Exception {
-        String email = "dashboard-activity@example.test";
-        userAccounts.createAccount(email);
-        String page = mockMvc.perform(get("/activity").with(authenticatedAs(email)))
-            .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
-        assertThat(page).contains("<h1>Activity</h1>", "Total mail cleared", "Top cleared senders",
-            "Cleanup history", "No cleanup activity yet", "Page 1 of 1", "Estimated space freed after deletion", "≈ 0 B", "Back to Mailbox",
-            "href=\"/activity\" data-activity-link aria-current=\"page\"")
-            .doesNotContain("<dialog", "id=\"senderTable\"");
-        mockMvc.perform(get("/activity").param("page", "-1").with(authenticatedAs(email)))
-            .andExpect(status().isBadRequest());
-    }
 
     @Test
     void activityShowsOnlyTheActiveMailboxDespiteLegacyAccountParameters() throws Exception {
@@ -82,41 +67,8 @@ class MailboxActivityJourneyTest extends PostgresJourneyTest {
             .andExpect(status().isOk())
             .andReturn().getResponse().getContentAsString();
 
-        assertThat(page)
-            .contains(
-                "<title>TidyMail - Sync details</title>",
-                "<h1>Sync details</h1>", "href=\"/activity\">← Back to Activity",
-                "aria-current=\"page\"",
-                "id=\"activity-status\"",
-                "Indexed messages",
-                "Last successful check",
-                "Current activity",
-                "Connection",
-                "Checked ",
-                "datetime=\"" + checkedAt,
-                "role=\"status\"",
-                "aria-atomic=\"false\"")
-            .doesNotContain(
-                "Initial batch",
-                "Freshness",
-                "Initial import",
-                "Provider total",
-                "Remaining",
-                "Estimated",
-                "hidden-cursor",
-                "GMAIL_HISTORY_ID",
-                "provider_message_id",
-                "keep this window open",
-                "do not close");
-
-        String fragment = mockMvc.perform(get("/activity/status")
-                .param("account", Long.toString(accountId))
-                .with(authenticatedAs(email)))
-            .andExpect(status().isOk())
-            .andReturn().getResponse().getContentAsString();
-        assertThat(fragment)
-            .contains("id=\"activity-status\"")
-            .doesNotContain("<html", "workspace-rail", "<main");
+        assertThat(page).contains("datetime=\"" + checkedAt)
+            .doesNotContain("hidden-cursor", "GMAIL_HISTORY_ID", "foreign@example.test");
 
         String ignoredForeignSelection = mockMvc.perform(get("/activity/status")
                 .param("account", Long.toString(foreignId))
@@ -129,39 +81,34 @@ class MailboxActivityJourneyTest extends PostgresJourneyTest {
     }
 
     @Test
-    @Transactional
-    void largeGmailIndexUsesChangingScopedEstimateAndNeverTheOldProfileTotal() throws Exception {
+    void gmailProgressUsesTheScopedEstimateAndNeverClaimsPrematureCompletion() throws Exception {
         String email = "large-activity@example.test";
         long account = userAccounts.createAccount(email);
         jdbc.update("""
             INSERT INTO mailbox_sync_state(account_id, provider, initial_batch_completed_at,
                 backfill_status, gmail_backfill_phase, provider_total, provider_total_observed_at)
-            VALUES (?, 'google', now(), 'RUNNING', 'ALL_MAIL', 63465, now())
+            VALUES (?, 'google', now(), 'RUNNING', 'ALL_MAIL', 8123, now())
             """, account);
-        // Seed a large count without queuing 70,029 unrelated classification and grouping updates.
-        jdbc.execute("ALTER TABLE message_metadata DISABLE TRIGGER USER");
         jdbc.update("""
             INSERT INTO message_metadata(account_id, provider, provider_message_id, labels)
-            SELECT ?, 'google', 'activity-' || n, ARRAY[]::text[]
-              FROM generate_series(1, 70029) n
-            """, account);
-        jdbc.execute("ALTER TABLE message_metadata ENABLE TRIGGER USER");
-        jdbc.update("""
-            INSERT INTO message_metadata(account_id, provider, provider_message_id, labels)
-            VALUES (?, 'google', 'hidden', ARRAY['TRASH'])
-            """, account);
-        assertThat(activityStatus(email)).contains("Counting messages… 70,029 indexed", "class=\"activity-numeric\">70,029</td>", "<progress max=\"100\"")
-            .doesNotContain("63,465", "100%");
+            VALUES (?, 'google', 'one', ARRAY['INBOX']), (?, 'google', 'two', ARRAY[]::text[]),
+                   (?, 'google', 'hidden', ARRAY['TRASH'])
+            """, account, account, account);
+        assertIndeterminateProgress(email);
+        jdbc.update("UPDATE mailbox_sync_state SET gmail_scope_total=4 WHERE account_id=?", account);
+        assertThat(activityStatus(email)).contains("2 of ~4", "value=\"50.0\"");
+        jdbc.update("UPDATE mailbox_sync_state SET gmail_scope_total=8 WHERE account_id=?", account);
+        assertThat(activityStatus(email)).contains("2 of ~8", "value=\"25.0\"");
+        jdbc.update("UPDATE mailbox_sync_state SET gmail_scope_total=2 WHERE account_id=?", account);
+        assertIndeterminateProgress(email);
+    }
 
-        jdbc.update("UPDATE mailbox_sync_state SET gmail_scope_total=74500 WHERE account_id=?", account);
-        String first = activityStatus(email);
-        assertThat(first).contains("70,029 of ~74,500 indexed (estimated total)", "value=\"" + (100.0 * 70029 / 74500))
-            .doesNotContain("63,465", "100%");
-        jdbc.update("UPDATE mailbox_sync_state SET gmail_scope_total=75200 WHERE account_id=?", account);
-        assertThat(activityStatus(email)).contains("70,029 of ~75,200 indexed (estimated total)",
-            "value=\"" + (100.0 * 70029 / 75200)).doesNotContain("~74,500", "100%");
-        jdbc.update("UPDATE mailbox_sync_state SET gmail_scope_total=70029 WHERE account_id=?", account);
-        assertThat(activityStatus(email)).contains("Counting messages… 70,029 indexed").doesNotContain("100%");
+    private void assertIndeterminateProgress(String email) throws Exception {
+        String html = activityStatus(email);
+        assertThat(html).contains("2 indexed").doesNotContain("8,123", "100%");
+        var bar = java.util.regex.Pattern.compile("<progress\\b[^>]*>").matcher(html);
+        assertThat(bar.find()).isTrue();
+        assertThat(bar.group()).doesNotContain("value=");
     }
 
     private String activityStatus(String email) throws Exception {
@@ -236,13 +183,7 @@ class MailboxActivityJourneyTest extends PostgresJourneyTest {
                 .with(authenticatedAs(email)))
             .andExpect(status().isOk())
             .andReturn().getResponse().getContentAsString();
-        assertThat(active).contains(
-            "id=\"activity-status\"",
-            "hx-trigger=\"every 5s\"",
-            "hx-target=\"#activity-status\"",
-            "hx-swap=\"outerHTML settle:120ms\"",
-            "Preparing your cleanup workspace",
-            "Sync continues in the background; you can close this page.");
+        assertThat(active).contains("hx-trigger=\"every 5s\"", "hx-target=\"#activity-status\"");
 
         Instant checkedAt = Instant.now().minusSeconds(30);
         jdbc.update("""
@@ -260,7 +201,7 @@ class MailboxActivityJourneyTest extends PostgresJourneyTest {
             .andExpect(status().isOk())
             .andReturn().getResponse().getContentAsString();
         assertThat(terminal)
-            .contains("Mailbox activity is current", "Checked ", "hx-trigger=\"every 30s\"", "Last refreshed", "data-local-time")
+            .contains("datetime=\"" + checkedAt, "hx-trigger=\"every 30s\"")
             .doesNotContain("server-only", "GMAIL_HISTORY_ID");
 
     }

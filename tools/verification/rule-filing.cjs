@@ -9,14 +9,19 @@ const output = path.resolve(process.argv[3] || '/tmp/tidymail-filing-screenshots
 (async () => {
   const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH });
   try {
-    const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+    const page = await browser.newPage({ locale: "en-US", timezoneId: "UTC", viewport: { width: 1440, height: 1000 } });
     page.setDefaultTimeout(10000);
     const errors = []; page.on('pageerror', e => errors.push(e.message));
     let confirmations = 0, saves = 0;
     page.on('request', r => { const p = new URL(r.url()).pathname; if (r.method() === 'POST' && p === '/dashboard/api/jobs') confirmations++; if (r.method() === 'POST' && p === '/rules/save') saves++; });
     await page.goto(target.href); await expect(page.locator('[data-browser-fixture]')).toBeVisible();
     await expect(page.locator('#detailContent .message-row').first()).toBeVisible();
-    await page.locator('#detailContent input[data-selection]').first().check();
+    await page.locator('#search').fill('billing@example.test');
+    const statements = page.locator('#detailContent .message-row').filter({ hasText: 'Indexed statement' });
+    await expect(statements).toHaveCount(2);
+    const older = statements.filter({ hasText: 'Oct 27, 2026' });
+    await expect(older).toContainText('billing@example.test');
+    await older.getByRole('checkbox').check();
     await page.locator('#createMessageRule').click();await page.getByRole('button',{name:'Create new rule',exact:true}).click();
     const drawer = page.locator('#inboxRuleContent');
     await expect(drawer.locator('[name="name"]')).toHaveValue(/Organize/);
@@ -55,12 +60,27 @@ const output = path.resolve(process.argv[3] || '/tmp/tidymail-filing-screenshots
     await page.locator('#review').click(); await filing.getByRole('combobox').first().selectOption('EXISTING');
     await filing.getByRole('combobox').nth(1).selectOption('Label_42'); await filing.getByRole('checkbox').check();
     await page.locator('#reviewFiling').click(); await expect(page.locator('#actionExplanation')).toContainText('Messages leave the Inbox');
+    const reviewed = page.locator('#exactTargets .target');
+    await expect(reviewed).toHaveCount(1);
+    await expect(reviewed).toContainText('Indexed statement');
+    await expect(reviewed).toContainText('billing@example.test · Oct 27, 2026');
     await page.screenshot({ path: path.join(output, 'filing-review.png') });
     await page.locator('#confirmAction').click(); await expect.poll(() => confirmations).toBe(1);
     await expect(page.locator('#notice')).toContainText('saved');
+    await expect.poll(async () => {
+      const response = await page.request.get(target.origin + '/fixture/filings');
+      return response.json();
+    }).toEqual([{ account: 'browser-fixture@example.test', ids: ['18c123abc456def0'], destination: 'Label_42', skipInbox: true }]);
     await page.goto(target.origin + '/activity'); await expect(page.locator('table')).toContainText('Apply label: Offers');
     // The shared action menu exposes filing, and a sender selection still opens the same destination control.
-    await page.goto(target.href); await page.locator('#senders input[data-selection]').first().check();
+    await expect(async () => {
+      await page.goto(target.href);
+      await expect(page.locator('#detailContent .message-row').first()).toBeVisible();
+      await page.locator('#search').fill('billing@example.test');
+      await expect(statements).toHaveCount(1, {timeout: 1500});
+      await expect(statements).toContainText('Oct 28, 2026');
+    }).toPass({timeout: 15000});
+    await page.locator('#senders input[data-selection]').first().check();
     await page.locator('#messageAction').selectOption('ORGANIZE'); await page.locator('#review').click();
     await expect(page.locator('#filingDestination')).toBeVisible(); await page.keyboard.press('Escape');
     for (const width of [1280, 1440]) { await page.setViewportSize({ width, height: 900 }); assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)); }

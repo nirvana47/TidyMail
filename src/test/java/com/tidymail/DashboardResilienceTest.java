@@ -20,7 +20,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
-/** 501 fixed synthetic targets per scenario; no OAuth account or real Gmail requests. */
+/** 51 targets cross the 50-message batch boundary; providers remain simulated. */
 @org.springframework.test.context.TestPropertySource(properties="app.cleanup.execution-mode=VERIFIED")
 class DashboardResilienceTest extends PostgresJourneyTest {
     enum Action {MARK_READ,ARCHIVE,TRASH}
@@ -53,7 +53,7 @@ class DashboardResilienceTest extends PostgresJourneyTest {
     }
     Progress seed(Action action) {
         List<UUID> ids=new ArrayList<>();
-        for(int i=0;i<501;i++) {
+        for(int i=0;i<51;i++) {
             String id="synthetic-"+i;UUID uuid=UUID.randomUUID();ids.add(uuid);labels.put(id,Set.of("INBOX","UNREAD","CUSTOM"));
             jdbc.update("""
                 INSERT INTO message_metadata(account_id,provider,provider_message_id,dashboard_message_id,from_address,dashboard_from_address,
@@ -67,43 +67,43 @@ class DashboardResilienceTest extends PostgresJourneyTest {
     DashboardFilter filter(String scope){return new DashboardFilter(scope,"","","","UTC",0);}
     void ready(UUID job){jdbc.update("UPDATE cleanup_jobs SET next_attempt_at=now()-interval '1 second' WHERE public_id=?",job);}
     Progress check(UUID job) {
-        var p=jobs.get(account,job);assertThat(p.total()).isEqualTo(501);
-        assertThat(p.changed()+p.failed()+p.skipped()+p.cancelled()+p.remaining()+p.unresolved()).isEqualTo(501);return p;
+        var p=jobs.get(account,job);assertThat(p.total()).isEqualTo(51);
+        assertThat(p.changed()+p.failed()+p.skipped()+p.cancelled()+p.remaining()+p.unresolved()).isEqualTo(51);return p;
     }
     void run(UUID job,int times){for(int i=0;i<times;i++){ready(job);worker.runOnce();check(job);}}
 
     @ParameterizedTest @EnumSource(Action.class)
     void multiBatchSuccessReconcilesScopesAndPreservesOtherLabels(Action action) {
-        provider(action,ids->mutate(ids,action));var job=seed(action);run(job.id(),11);
-        var result=check(job.id());assertThat(result.changed()).isEqualTo(501);assertThat(result.remaining()).isZero();
+        provider(action,ids->mutate(ids,action));var job=seed(action);run(job.id(),2);
+        var result=check(job.id());assertThat(result.changed()).isEqualTo(51);assertThat(result.remaining()).isZero();
         assertThat(result.status()).isEqualTo("COMPLETED");
         assertThat(jobs.list(account)).contains(result);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM cleanup_active_targets",Long.class)).isZero();
-        assertThat(sends.get()).isEqualTo(11);assertThat(sizes).allSatisfy(n->assertThat(n).isBetween(1,50));
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM message_metadata WHERE 'CUSTOM'=ANY(labels)",Integer.class)).isEqualTo(501);
+        assertThat(sends.get()).isEqualTo(2);assertThat(sizes).containsExactly(50,1);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM message_metadata WHERE 'CUSTOM'=ANY(labels)",Integer.class)).isEqualTo(51);
         var inbox=dashboard.page(account,filter("inbox"));var all=dashboard.page(account,filter("all"));
-        assertThat(((Number)inbox.summary().get("messages")).intValue()).isEqualTo(action==Action.MARK_READ?501:0);
-        assertThat(((Number)all.summary().get("messages")).intValue()).isEqualTo(action==Action.TRASH?0:501);
+        assertThat(((Number)inbox.summary().get("messages")).intValue()).isEqualTo(action==Action.MARK_READ?51:0);
+        assertThat(((Number)all.summary().get("messages")).intValue()).isEqualTo(action==Action.TRASH?0:51);
     }
     @ParameterizedTest @EnumSource(Action.class)
     void partialTimeoutIsVerifiedWithoutReplayingAndExhaustionStaysUnresolved(Action action) {
         provider(action,ids->{mutate(ids.subList(0,1),action);throw new IllegalStateException("synthetic timeout after send");});
-        var job=seed(action);run(job.id(),11);var partial=check(job.id());
-        assertThat(partial.changed()).isEqualTo(11);assertThat(partial.unresolved()).isEqualTo(490);
-        run(job.id(),70);assertThat(sends.get()).isEqualTo(11);assertThat(jobs.claim()).isNull();
-        assertThat(check(job.id()).unresolved()).isEqualTo(490);assertThat(check(job.id()).retryReason()).contains("limit reached");
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM cleanup_active_targets",Integer.class)).isEqualTo(490);
+        var job=seed(action);run(job.id(),2);var partial=check(job.id());
+        assertThat(partial.changed()).isEqualTo(2);assertThat(partial.unresolved()).isEqualTo(49);
+        run(job.id(),14);assertThat(sends.get()).isEqualTo(2);assertThat(jobs.claim()).isNull();
+        assertThat(check(job.id()).unresolved()).isEqualTo(49);assertThat(check(job.id()).retryReason()).contains("limit reached");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM cleanup_active_targets",Integer.class)).isEqualTo(49);
     }
     @ParameterizedTest @EnumSource(value=Action.class,names="ARCHIVE")
     void throttledReadHonorsRetryAfterThenRecoversAndCancelledWaitDoesNotSend(Action action) {
         provider(action,ids->mutate(ids,action));var job=seed(action);
         when(gmailProvider.getCleanupMetadata(any(),anyList())).thenThrow(new CleanupProviderException(429,"120"));
-        worker.runOnce();assertThat(sends.get()).isZero();assertThat(check(job.id()).remaining()).isEqualTo(501);
+        worker.runOnce();assertThat(sends.get()).isZero();assertThat(check(job.id()).remaining()).isEqualTo(51);
         assertThat(jdbc.queryForObject("SELECT next_attempt_at>now()+interval '110 seconds' FROM cleanup_jobs",Boolean.class)).isTrue();
         worker.runOnce();assertThat(sends.get()).isZero();
         doAnswer(call->{List<String> ids=call.getArgument(1);return ids.stream().map(this::mail).toList();}).when(gmailProvider).getCleanupMetadata(any(),anyList());
         run(job.id(),1);assertThat(check(job.id()).changed()).isEqualTo(50);
-        jobs.cancel(account,job.id());run(job.id(),12);assertThat(sends.get()).isEqualTo(1);assertThat(check(job.id()).cancelled()).isEqualTo(451);
+        jobs.cancel(account,job.id());run(job.id(),1);assertThat(sends.get()).isEqualTo(1);assertThat(check(job.id()).cancelled()).isEqualTo(1);
     }
     @ParameterizedTest @EnumSource(value=Action.class,names="ARCHIVE")
     void reconnectBeforeDispatchCanRecoverAndRepeatedReadFailuresHaveBoundedBudget(Action action) {
@@ -113,14 +113,14 @@ class DashboardResilienceTest extends PostgresJourneyTest {
         doAnswer(call->{List<String> ids=call.getArgument(1);return ids.stream().map(this::mail).toList();}).when(gmailProvider).getCleanupMetadata(any(),anyList());
         run(job.id(),1);assertThat(check(job.id()).changed()).isEqualTo(50);
         doThrow(new CleanupProviderException(503,null)).when(gmailProvider).getCleanupMetadata(any(),anyList());
-        run(job.id(),66);var result=check(job.id());assertThat(result.failed()).isEqualTo(451);assertThat(result.remaining()).isZero();assertThat(sends.get()).isEqualTo(1);
+        run(job.id(),6);var result=check(job.id());assertThat(result.failed()).isEqualTo(1);assertThat(result.remaining()).isZero();assertThat(sends.get()).isEqualTo(1);
     }
 
 
     @ParameterizedTest @EnumSource(value=Action.class,names="ARCHIVE")
     void explicitProviderRejectionProducesFailuresWithoutGuessedChanges(Action action) {
-        provider(action,ids->{throw new CleanupProviderException(403,null);});var job=seed(action);run(job.id(),11);
-        assertThat(check(job.id()).failed()).isEqualTo(501);assertThat(check(job.id()).changed()).isZero();assertThat(check(job.id()).unresolved()).isZero();
+        provider(action,ids->{throw new CleanupProviderException(403,null);});var job=seed(action);run(job.id(),2);
+        assertThat(check(job.id()).failed()).isEqualTo(51);assertThat(check(job.id()).changed()).isZero();assertThat(check(job.id()).unresolved()).isZero();
     }
     @ParameterizedTest @EnumSource(value=Action.class,names="ARCHIVE")
     void verificationOutagePreservesRetryGuidanceAndCancelledWorkOnlyVerifiesAfterReconnect(Action action) {
@@ -137,7 +137,7 @@ class DashboardResilienceTest extends PostgresJourneyTest {
         run(job.id(),1);assertThat(check(job.id()).unresolved()).isEqualTo(50);assertThat(check(job.id()).failed()).isZero();
         assertThat(check(job.id()).retryReason()).contains("Reconnect");
         blocked.set(false);doAnswer(call->{List<String> ids=call.getArgument(1);return ids.stream().map(this::mail).toList();}).when(gmailProvider).getCleanupMetadata(any(),anyList());
-        run(job.id(),1);assertThat(check(job.id()).changed()).isEqualTo(50);assertThat(check(job.id()).cancelled()).isEqualTo(451);assertThat(sends.get()).isEqualTo(1);
+        run(job.id(),1);assertThat(check(job.id()).changed()).isEqualTo(50);assertThat(check(job.id()).cancelled()).isEqualTo(1);assertThat(sends.get()).isEqualTo(1);
     }
 
 }
