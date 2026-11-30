@@ -128,3 +128,7 @@ MAC-DISTRIBUTION.md
 tools/desktop/INSTALL.txt
 tools/desktop/Launcher.swift
 tools/desktop/__pycache__/build.cpython-315.pyc
+
+# Local workflow verification records
+/TESTING.md
+/WORKFLOW-TEST-REVIEW.md
