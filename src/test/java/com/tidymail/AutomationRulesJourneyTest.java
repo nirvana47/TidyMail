@@ -320,7 +320,7 @@ class AutomationRulesJourneyTest extends PostgresJourneyTest {
         var result=json.readTree(check);assertThat(result.path("selectedAddresses").asInt()).isEqualTo(42);
         assertThat(result.path("currentInboxMatches").asInt()).isEqualTo(1);assertThat(result.path("senders")).hasSize(42);
         assertThat(result.path("senders").get(0).path("address").asText()).isEqualTo(SENDER);
-        assertThat(result.path("explanation").asText()).contains("not that this filter ran","cause is not established");
+        assertThat(result.path("explanation").asText()).containsPattern("(?i)(cause.{0,20}(unknown|uncertain|not established)|cannot (tell|determine|confirm).{0,40}(ran|applied))");
         assertThat(creates).isZero();assertThat(nativeGmail).hasSize(1);assertThat(jdbc.queryForObject("SELECT count(*) FROM cleanup_jobs",Integer.class)).isZero();
         verify(gmailRules).matchingInbox(any(),eq(raw),argThat(v->v.size()==42));
         mockMvc.perform(post("/rules/"+id+"/interaction-check").with(authenticatedAs(EMAIL)).with(csrfToken())

@@ -286,7 +286,9 @@ class GmailBackfillRecoveryJourneyTest extends PostgresJourneyTest {
                 return staleMetadata;
             }).when(provider).hydrateSyncPage(any(), anyList(), anyBoolean());
             runLane(accountId, provider, Lane.BACKFILL);
-            assertThat(indexed(accountId)).isEqualTo(2);
+            assertThat(jdbc.queryForList(
+                "SELECT provider_message_id FROM message_metadata WHERE account_id=?", String.class, accountId))
+                .containsExactlyInAnyOrder("id0", "id1");
             assertThat(activity(email)).contains("class=\"activity-numeric\">2</td>", "Initial import completed")
                 .doesNotContain("<th scope=\"row\">Initial import</th>", "<progress");
         }

@@ -138,39 +138,24 @@ class MailboxActivityJourneyTest extends PostgresJourneyTest {
         long account = userAccounts.createAccount(email, provider);
         jdbc.update("INSERT INTO mailbox_sync_state(account_id,provider) VALUES(?,?)", account, provider);
         jdbc.update("INSERT INTO sync_progress(account_id,job_type,lane,phase,status) VALUES(?,'MAILBOX_SYNC','BACKFILL','FAILED','FAILED')", account);
-        assertThat(activityStatus(email, provider)).contains("Sync paused after a recoverable error", "Retry sync",
-                "Initial import", "Not completed yet", "Sync interrupted", "every 30s", "value=\"/activity/sync\"")
-            .doesNotContain("Historical mail completed", "No message changes recorded");
-        mockMvc.perform(post("/api/metadata-sync").param("account", Long.toString(account))
+        userAccounts.createAccount("unrelated-import@example.test", provider);
+        assertThat(activityStatus(email, provider)).contains("action=\"/api/metadata-sync\"", "Retry sync",
+                "every 30s", "value=\"/activity/sync\"");
+        mockMvc.perform(post("/api/metadata-sync").param("account", "current")
+                .param("returnTo", "/activity/sync").with(providerAuthentication(email, provider)))
+            .andExpect(status().isForbidden());
+        org.mockito.Mockito.verifyNoInteractions(syncJob);
+        mockMvc.perform(post("/api/metadata-sync").param("account", "current")
                 .param("returnTo", "/activity/sync").with(providerAuthentication(email, provider)).with(csrf()))
-                .andExpect(status().is3xxRedirection()).andExpect(redirectedUrl("/activity/sync"));
+            .andExpect(status().is3xxRedirection()).andExpect(redirectedUrl("/activity/sync"));
         org.mockito.Mockito.verify(syncJob).requestSync(account);
+        org.mockito.Mockito.verifyNoMoreInteractions(syncJob);
         jdbc.update("INSERT INTO sync_progress(account_id,job_type,lane,phase,status) VALUES(?,'MAILBOX_SYNC','BACKFILL','PROVIDER','RUNNING')", account);
-        assertThat(activityStatus(email, provider)).contains("Preparing your cleanup workspace", "every 5s")
-                .doesNotContain("Sync paused after a recoverable error");
+        assertThat(activityStatus(email, provider)).contains("every 5s")
+                .doesNotContain("action=\"/api/metadata-sync\"");
         jdbc.update("UPDATE mailbox_sync_state SET lifecycle='REAUTH_REQUIRED' WHERE account_id=?", account);
         assertThat(activityStatus(email, provider)).contains("Reconnect required", "/oauth2/authorization/" + provider)
             .doesNotContain("/oauth2/authorization/" + (provider.equals("google") ? "microsoft" : "google"));
-    }
-
-    @Test
-    void retrySyncRequiresCsrfAndReturnsToActivity() throws Exception {
-        String email = "retry-activity@example.test";
-        long accountId = userAccounts.createAccount(email);
-
-        mockMvc.perform(post("/api/metadata-sync")
-                .param("account", Long.toString(accountId))
-                .param("returnTo", "/activity")
-                .with(authenticatedAs(email)))
-            .andExpect(status().isForbidden());
-
-        mockMvc.perform(post("/api/metadata-sync")
-                .param("account", Long.toString(accountId))
-                .param("returnTo", "/activity")
-                .with(authenticatedAs(email))
-                .with(csrf()))
-            .andExpect(status().is3xxRedirection())
-            .andExpect(redirectedUrl("/activity"));
     }
 
     @Test

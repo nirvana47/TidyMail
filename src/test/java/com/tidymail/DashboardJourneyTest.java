@@ -129,6 +129,11 @@ class DashboardJourneyTest extends PostgresJourneyTest {
                 org.mockito.ArgumentMatchers.eq(List.of("18c123abc456def0")),
                 org.mockito.ArgumentMatchers.eq(com.tidymail.mail.BulkActionType.ARCHIVE));
         org.mockito.Mockito.verifyNoMoreInteractions(gmailProvider);
+        verifyNoInteractions(outlookProvider);
+        assertThat(jdbc.queryForList("""
+                SELECT unnest(labels) FROM message_metadata
+                WHERE account_id=? AND provider_message_id=?
+                """, String.class, account, "18c123abc456def0")).containsExactly("UNREAD");
         assertThat(jdbc.queryForList("SELECT provider_message_id FROM message_metadata WHERE account_id=? AND 'INBOX'=ANY(labels)",
                 String.class, account)).containsExactly("18c123abc456def1");
         assertThat(jdbc.queryForList("SELECT provider_message_id FROM message_metadata WHERE account_id=? AND 'INBOX'=ANY(labels)",
