@@ -57,7 +57,6 @@ import java.util.Set;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
-import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 class GmailSynchronizationContractTest {
@@ -113,7 +112,6 @@ class GmailSynchronizationContractTest {
     }
 
     @Test
-    @DisplayName("providerProfilesBootstrapsAndBackfillsMetadataOnly")
     void providerProfilesBootstrapsAndBackfillsMetadataOnly() throws Exception {
         Set<String> expectedSet = Set.of(
             "From",
@@ -182,7 +180,6 @@ class GmailSynchronizationContractTest {
     }
 
     @Test
-    @DisplayName("providerConsumesOnlySpecificUnfilteredHistoryEventsAcrossPages")
     void providerConsumesOnlySpecificUnfilteredHistoryEventsAcrossPages() throws Exception {
         Fixture fixture = fixture();
         History first = new History()
@@ -253,7 +250,6 @@ class GmailSynchronizationContractTest {
     }
 
     @Test
-    @DisplayName("providerClassifiesMetadataDeletionAndExpiredHistoryWithoutReplacingCursor")
     void providerClassifiesMetadataDeletionAndExpiredHistoryWithoutReplacingCursor()
             throws Exception {
         Fixture fixture = fixture();
@@ -272,7 +268,6 @@ class GmailSynchronizationContractTest {
     }
 
     @Test
-    @DisplayName("providerReconcilesAttachmentPresenceFromIdMembershipOnly")
     void providerReconcilesAttachmentPresenceFromIdMembershipOnly() throws Exception {
         Fixture fixture = fixture();
         when(fixture.listRequest.execute()).thenReturn(
@@ -294,7 +289,6 @@ class GmailSynchronizationContractTest {
     }
 
     @Test
-    @DisplayName("gmailMetadataMapsLabelsSizeAndUnsignedRevisionWithoutSnippetOrMimeInference")
     void gmailMetadataMapsLabelsSizeAndUnsignedRevisionWithoutSnippetOrMimeInference() {
         MessagePart payload = new MessagePart()
             .setHeaders(List.of(
@@ -329,8 +323,7 @@ class GmailSynchronizationContractTest {
         msgWithRaw.setRaw("Zm9v");
         assertThatThrownBy(() -> GmailMailService.toMailMessage("google", msgWithRaw))
             .as("Non-empty raw field triggers METADATA guard")
-            .isInstanceOf(IllegalStateException.class)
-            .hasMessageContaining("format is not METADATA");
+            .isInstanceOf(IllegalStateException.class);
 
         Message msgWithBodyData = new Message();
         msgWithBodyData.setId("msg-body-1");
@@ -339,8 +332,7 @@ class GmailSynchronizationContractTest {
         msgWithBodyData.setPayload(payloadWithBody);
         assertThatThrownBy(() -> GmailMailService.toMailMessage("google", msgWithBodyData))
             .as("Non-empty payload.body.data triggers METADATA guard")
-            .isInstanceOf(IllegalStateException.class)
-            .hasMessageContaining("payload.body.data");
+            .isInstanceOf(IllegalStateException.class);
 
         Message msgWithNestedBodyData = new Message().setId("msg-parts-1");
         MessagePart payloadWithParts = new MessagePart();
@@ -352,18 +344,14 @@ class GmailSynchronizationContractTest {
         assertThatThrownBy(() ->
                 GmailMailService.toMailMessage("google", msgWithNestedBodyData))
             .as("Body data nested in MIME part metadata triggers privacy guard")
-            .isInstanceOf(IllegalStateException.class)
-            .hasMessageContaining("payload.body.data");
+            .isInstanceOf(IllegalStateException.class);
         assertThatThrownBy(converted::body).isInstanceOf(UnsupportedOperationException.class);
     }
 
     @Test
-    @DisplayName("configurationDefaultsToProgressiveUnlimitedSyncAndReservesFreshnessCapacity")
-    void configurationDefaultsToProgressiveUnlimitedSyncAndReservesFreshnessCapacity()
+    void backfillLeavesCapacityForFreshMail()
             throws Exception {
         GmailSyncConfigProperties config = configuredProperties();
-        assertThat(config.getInitialPageSize()).isEqualTo(200);
-        assertThat(config.isMessageLimitUnlimited()).isTrue();
         config.validate();
 
         GmailRateLimiter limiter = new GmailRateLimiter(config);

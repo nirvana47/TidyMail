@@ -55,6 +55,29 @@ class OAuthAuthorizedClientRefreshTest extends PostgresJourneyTest {
     private CryptoProperties cryptoProperties;
 
     @Test
+    void reconnectingStoresFreshCiphertextAndDamagedTokensCannotBeLoaded() {
+        var clients = clientService(googleRegistration());
+        String subject = "credential-storage";
+        Instant now = Instant.now();
+        var credential = client(subject, accessToken("synthetic-access", now, now.plusSeconds(3600)), null);
+        var attributes = Map.<String, Object>of("email", "storage@example.test");
+        clients.save(credential, attributes);
+        String readToken = "SELECT encrypted_access_token FROM user_accounts WHERE provider_account_id=?";
+        byte[] first = jdbc.queryForObject(readToken, byte[].class, subject);
+        clients.save(credential, attributes);
+        byte[] second = jdbc.queryForObject(readToken, byte[].class, subject);
+        assertThat(second).isNotEqualTo(first);
+        OAuth2AuthorizedClient loaded = clients.loadAuthorizedClient("google", subject);
+        assertThat(loaded.getAccessToken().getTokenValue()).isEqualTo("synthetic-access");
+        assertThat(loaded.getRefreshToken()).isNull();
+
+        second[second.length - 1] ^= 1;
+        jdbc.update("UPDATE user_accounts SET encrypted_access_token=? WHERE provider_account_id=?", second, subject);
+        assertThatThrownBy(() -> clients.loadAuthorizedClient("google", subject))
+            .hasRootCauseInstanceOf(javax.crypto.AEADBadTagException.class);
+    }
+
+    @Test
     void userLosesAuthorizationWithoutLosingIndexedMailboxData() {
         Instant issuedAt = Instant.parse("2026-08-14T12:00:00Z");
         authorizedClients.save(client(

@@ -1,7 +1,10 @@
 package com.tidymail;
 
 import static org.assertj.core.api.Assertions.*;
+import com.tidymail.mail.MailMessage;
+import com.tidymail.repository.MessageMetadataSyncRepository;
 import com.tidymail.service.*;
+import java.time.Instant;
 import com.tidymail.support.PostgresJourneyTest;
 import java.util.*;
 import org.junit.jupiter.api.Test;
@@ -9,6 +12,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 
 class CorrespondentHistoryTest extends PostgresJourneyTest {
     @Autowired CorrespondentHistory history;
+    @Autowired MessageMetadataSyncRepository store;
     @Autowired com.tidymail.repository.DashboardRepository dashboard;
     private long message(long account,String id,String from,String labels,String to,boolean reply) {
         return jdbc.queryForObject("""
@@ -35,16 +39,20 @@ class CorrespondentHistoryTest extends PostgresJourneyTest {
             message(account, "received", "support@example.test", "{INBOX}", "me@example.test", false);
             message(account, "news", "news@example.test", "{INBOX}", "me@example.test", false);
         }
-        long sent = message(owner, "sent", "me@example.test", "{SENT}",
-                "\"Support, Team\" <support@example.test>, me@example.test, support@example.test", true);
+        Instant received = Instant.parse("2026-11-01T12:00:00Z");
+        var sent = new MailMessage("sent", "thread", "google", received,
+                Map.of("From", List.of("me@example.test"), "To", List.of(
+                        "\"Support, Team\" <support@example.test>, me@example.test, support@example.test")),
+                Set.of("SENT"));
+        store.upsertMetadata(new MessageMetadataMapper().apply(owner, sent, null, received));
         message(owner, "draft", "me@example.test", "{SENT,DRAFT}", "news@example.test", false);
         drain();
         assertThat(contacts(owner)).containsExactly("support@example.test");
         assertThat(contacts(other)).isEmpty();
-        jdbc.update("UPDATE message_metadata SET to_values=ARRAY['news@example.test'] WHERE id=?", sent);
+        jdbc.update("UPDATE message_metadata SET to_values=ARRAY['news@example.test'] WHERE account_id=? AND provider_message_id='sent'", owner);
         drain();
         assertThat(contacts(owner)).containsExactly("news@example.test");
-        jdbc.update("DELETE FROM message_metadata WHERE id=?", sent);
+        jdbc.update("DELETE FROM message_metadata WHERE account_id=? AND provider_message_id='sent'", owner);
         drain();
         assertThat(contacts(owner)).isEmpty();
     }
