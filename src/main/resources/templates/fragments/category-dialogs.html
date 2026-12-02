@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<body>
+<dialog th:fragment="correction(idPrefix, returnTo)"
+        th:id="|${idPrefix}-correction-dialog|" class="cleanup-dialog"
+        th:attr="aria-labelledby=|${idPrefix}-correction-title|">
+    <form method="post" action="/api/sender-categories/correct"
+          hx-post="/api/sender-categories/correct"
+          hx-swap="none" data-category-organize>
+        <h2 th:id="|${idPrefix}-correction-title|">Change type</h2>
+        <p>Choose the sender type or account-owned category that fits this sender.</p>
+        <input type="hidden" name="accountId" th:value="${page.categoryAccountId}"
+               data-dialog-account>
+        <input type="hidden" name="senderAddress" data-dialog-sender>
+        <input type="hidden" name="returnTo" th:value="${returnTo}">
+        <input type="hidden" th:if="${_csrf != null}"
+               th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+        <label th:for="|${idPrefix}-correction-target|">Type or category</label>
+        <select th:id="|${idPrefix}-correction-target|" name="correctionTarget" required>
+            <option value="">Choose a correction</option>
+            <optgroup label="Semantic type">
+                <option value="semantic:LIST">Lists and newsletters</option>
+                <option value="semantic:AUTOMATED">Automated notifications</option>
+                <option value="semantic:TRANSACTIONAL">Receipts and transactions</option>
+                <option value="semantic:PERSONAL">Personal senders</option>
+            </optgroup>
+            <optgroup label="Custom placement">
+                <option value="custom:none">Remove custom placement</option>
+                <option th:each="category : ${page.categoryOptions}"
+                        th:value="|custom:${category.id}|"
+                        th:text="${category.name}">Custom category</option>
+            </optgroup>
+        </select>
+        <div th:id="|${idPrefix}-correction-status|" role="status" aria-live="polite"></div>
+        <div class="dialog-actions">
+            <button type="button" data-dialog-close>Cancel</button>
+            <button type="submit" class="primary-button">Save change</button>
+        </div>
+    </form>
+</dialog>
+
+<dialog th:fragment="categorization(idPrefix, returnTo)"
+        th:id="|${idPrefix}-category-dialog|" class="cleanup-dialog"
+        th:attr="aria-labelledby=|${idPrefix}-category-title|">
+    <form th:id="|${idPrefix}-category-organize|" method="post"
+          action="/api/sender-categories/organize"
+          hx-post="/api/sender-categories/organize" hx-swap="none"
+          data-category-organize>
+        <h2 th:id="|${idPrefix}-category-title|">Change categorization</h2>
+        <p>Select one or more senders, then move them to an existing category or create a new one. New categories appear with a User generated tag.</p>
+        <input type="hidden" name="accountId" th:value="${page.categoryAccountId}">
+        <input type="hidden" name="returnTo" th:value="${returnTo}">
+        <input type="hidden" name="returnAccount" th:value="${page.query.account}">
+        <input type="hidden" th:if="${_csrf != null}"
+               th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+        <div data-selected-senders></div>
+        <label th:for="|${idPrefix}-category-target|">Move to</label>
+        <select th:id="|${idPrefix}-category-target|" name="categoryTarget">
+            <option value="">Create a new category</option>
+            <optgroup label="Built-in category">
+                <option value="semantic:LIST">Lists and newsletters</option>
+                <option value="semantic:AUTOMATED">Automated notifications</option>
+                <option value="semantic:TRANSACTIONAL">Receipts and transactions</option>
+                <option value="semantic:PERSONAL">Personal senders</option>
+            </optgroup>
+            <optgroup label="Custom category">
+                <option value="custom:none">Remove custom placement</option>
+                <option th:each="category : ${page.categoryOptions}"
+                        th:value="|custom:${category.id}|"
+                        th:text="${category.name}">Category</option>
+            </optgroup>
+        </select>
+        <label th:for="|${idPrefix}-new-category|">New category name</label>
+        <input th:id="|${idPrefix}-new-category|" name="categoryName" type="text" maxlength="80"
+               autocomplete="off">
+        <p>Names are accepted only through the server category sanitization contract.</p>
+        <div class="dialog-actions">
+            <button type="button" data-dialog-close>Cancel</button>
+            <button type="submit" class="primary-button">Save category</button>
+        </div>
+    </form>
+</dialog>
+</body>
+</html>

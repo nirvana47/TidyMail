@@ -120,23 +120,6 @@
 .rules-page small {
     font-weight:400
 }
-.rule-example-group {
-    margin:10px 0;
-    border:1px solid var(--line);
-    border-radius:8px;
-    overflow:auto
-}
-.rule-example-group summary {
-    font-weight:550;
-    padding:12px;
-    background:#f7f9fd
-}
-.rule-example-group table {
-    font-size:var(--font-label)
-}
-.rule-example-group td {
-    max-width:280px
-}
 .preview-counts {
     padding:12px 0;
     color:var(--muted);
@@ -148,11 +131,8 @@
 .matching-help {
     font-size:var(--font-label)
 }
-.matching-help p,.preview-coverage p {
+.matching-help p {
     font-size:var(--font-label)
-}
-.preview-coverage {
-    margin:12px 0
 }
 .rules-page [data-rule-preview]>.rule-form {
     margin-top:20px;
@@ -215,10 +195,6 @@ dialog#inboxRule {
     background:white;
     padding:14px 0;
     z-index:2
-}
-#inboxRuleContent .rule-example-group {
-    max-height:280px;
-    overflow:auto
 }
 @media(max-width:900px) {
     .rule-columns {

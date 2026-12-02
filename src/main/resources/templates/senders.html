@@ -11,7 +11,6 @@
 </head>
 <body>
 <a class="skip-link" href="#workspace-main">Skip to workspace content</a>
-<div th:replace="~{fragments/workspace-nav :: nav(${page.workspace})}"></div>
 <div class="workspace-shell cleanup-workspace">
     <div th:replace="~{fragments/workspace-rail :: rail(${page.workspace})}"></div>
     <main id="workspace-main">
@@ -37,82 +36,7 @@
     </main>
 </div>
 
-<dialog id="sender-correction-dialog" class="cleanup-dialog"
-        aria-labelledby="sender-correction-title">
-    <form method="post" action="/api/sender-categories/correct"
-          hx-post="/api/sender-categories/correct"
-          hx-swap="none" data-category-organize>
-        <h2 id="sender-correction-title">Change type</h2>
-        <p>Choose the sender type or account-owned category that fits this sender.</p>
-        <input type="hidden" name="accountId" th:value="${page.categoryAccountId}"
-               data-dialog-account>
-        <input type="hidden" name="senderAddress" data-dialog-sender>
-        <input type="hidden" name="returnTo" value="senders">
-        <input type="hidden" th:if="${_csrf != null}"
-               th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
-        <label for="sender-correction-target">Type or category</label>
-        <select id="sender-correction-target" name="correctionTarget" required>
-            <option value="">Choose a correction</option>
-            <optgroup label="Semantic type">
-                <option value="semantic:LIST">Lists and newsletters</option>
-                <option value="semantic:AUTOMATED">Automated notifications</option>
-                <option value="semantic:TRANSACTIONAL">Receipts and transactions</option>
-                <option value="semantic:PERSONAL">Personal senders</option>
-            </optgroup>
-            <optgroup label="Custom placement">
-                <option value="custom:none">Remove custom placement</option>
-                <option th:each="category : ${page.categoryOptions}"
-                        th:value="|custom:${category.id}|"
-                        th:text="${category.name}">Custom category</option>
-            </optgroup>
-        </select>
-        <div id="sender-correction-status" role="status" aria-live="polite"></div>
-        <div class="dialog-actions">
-            <button type="button" data-dialog-close>Cancel</button>
-            <button type="submit" class="primary-button">Save change</button>
-        </div>
-    </form>
-</dialog>
-
-<dialog id="sender-category-dialog" class="cleanup-dialog"
-        aria-labelledby="sender-category-title">
-    <form id="sender-category-organize" method="post"
-          action="/api/sender-categories/organize"
-          hx-post="/api/sender-categories/organize" hx-swap="none"
-          data-category-organize>
-        <h2 id="sender-category-title">Change categorization</h2>
-        <p>Select one or more senders, then move them to an existing category or create a new one. New categories appear with a User generated tag.</p>
-        <input type="hidden" name="accountId" th:value="${page.categoryAccountId}">
-        <input type="hidden" name="returnTo" value="senders">
-        <input type="hidden" name="returnAccount" th:value="${page.query.account}">
-        <input type="hidden" th:if="${_csrf != null}"
-               th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
-        <div data-selected-senders></div>
-        <label for="sender-category-target">Move to</label>
-        <select id="sender-category-target" name="categoryTarget">
-            <option value="">Create a new category</option>
-            <optgroup label="Built-in category">
-                <option value="semantic:LIST">Lists and newsletters</option>
-                <option value="semantic:AUTOMATED">Automated notifications</option>
-                <option value="semantic:TRANSACTIONAL">Receipts and transactions</option>
-                <option value="semantic:PERSONAL">Personal senders</option>
-            </optgroup>
-            <optgroup label="Custom category">
-                <option value="custom:none">Remove custom placement</option>
-                <option th:each="category : ${page.categoryOptions}"
-                        th:value="|custom:${category.id}|"
-                        th:text="${category.name}">Category</option>
-            </optgroup>
-        </select>
-        <label for="sender-new-category">New category name</label>
-        <input id="sender-new-category" name="categoryName" type="text" maxlength="80"
-               autocomplete="off">
-        <p>Names are accepted only through the server category sanitization contract.</p>
-        <div class="dialog-actions">
-            <button type="button" data-dialog-close>Cancel</button>
-            <button type="submit" class="primary-button">Save category</button>
-        </div>
-    </form>
-</dialog>
+<th:block th:replace="~{fragments/category-dialogs :: correction('sender', 'senders')}"></th:block>
+<th:block th:replace="~{fragments/category-dialogs :: categorization('sender', 'senders')}"></th:block>
 </body>
 </html>

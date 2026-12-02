@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en" xmlns:th="http://www.thymeleaf.org">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>TidyMail — Rules</title>
-<link rel="stylesheet" th:href="@{/static/css/dashboard.css}"><link rel="stylesheet" th:href="@{/static/css/rules.css}"><script defer th:src="@{/static/js/ui.js}"></script></head>
+<link rel="stylesheet" th:href="@{/static/css/ui.css}"><link rel="stylesheet" th:href="@{/static/css/rules.css}"><script defer th:src="@{/static/js/ui.js}"></script></head>
 <body class="tm-shell"><aside th:replace="~{fragments/app-sidebar :: sidebar('rules', ${email})}"></aside><main class="app rules-page">
 <header class="app-header row spread"><div><h1>Rules</h1><p class="muted" th:text="${email}"></p></div><div class="row rules-header-actions"><a class="button" th:href="${data.settingsUrl}" target="_blank" rel="noopener noreferrer" th:text="${provider=='google'?'Gmail filter settings ↗':'Outlook rule settings ↗'}"></a><a class="button primary" href="/rules/new">Create rule</a></div></header>
 <form class="rules-mailbox-switch row" th:action="@{/dashboard/accounts/switch}" method="post" th:if="${#lists.size(mailboxAccounts)>1}"><label>Mailbox <select name="account"><option th:each="a:${mailboxAccounts}" th:value="${a.id}" th:selected="${a.id==account}" th:text="${a.email}"></option></select></label><button>Switch mailbox</button></form>

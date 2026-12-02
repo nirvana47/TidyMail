@@ -615,3 +615,10 @@ input[type=search] { font-weight:400; }
 .status-badge[data-state=ATTENTION] { white-space:normal; }
 table { font-variant-numeric:tabular-nums; }
 dialog .dialog-heading h2,dialog>header h2 { font-size:var(--font-section-title); }
+
+[data-destination-picker], #filingDestinationPicker { display:grid; gap:7px; }
+[data-destination-picker] > input, [data-destination-picker] > select,
+#filingDestinationPicker > input, #filingDestinationPicker > select { width:100%; min-width:0; box-sizing:border-box; }
+[data-destination-picker] .destination-skip, #filingDestinationPicker .destination-skip { display:flex; align-items:center; gap:8px; font-weight:400; }
+[data-destination-picker] .destination-skip input, #filingDestinationPicker .destination-skip input { order:-1; width:17px; }
+[data-destination-picker] > button, #filingDestinationPicker > button { justify-self:start; }

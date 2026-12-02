@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en" xmlns:th="http://www.thymeleaf.org">
 <head><meta charset="utf-8"><meta name="_csrf" th:content="${_csrf.token}"><meta name="_csrf_header" th:content="${_csrf.headerName}"><meta name="viewport" content="width=device-width,initial-scale=1"><title>TidyMail — Rule editor</title>
-<link rel="stylesheet" th:href="@{/static/css/dashboard.css}"><link rel="stylesheet" th:href="@{/static/css/rules.css}"><script defer th:src="@{/static/js/ui.js}"></script><script defer th:src="@{/static/js/destination-picker.js}"></script><script defer th:src="@{/static/js/rule-fields.js}"></script><script defer th:src="@{/static/js/rule-review.js}"></script></head>
+<link rel="stylesheet" th:href="@{/static/css/ui.css}"><link rel="stylesheet" th:href="@{/static/css/rules.css}"><script defer th:src="@{/static/js/ui.js}"></script><script defer th:src="@{/static/js/destination-picker.js}"></script><script defer th:src="@{/static/js/rule-fields.js}"></script><script defer th:src="@{/static/js/rule-review.js}"></script></head>
 <body th:class="${inbox} ? '' : 'tm-shell'"><aside th:unless="${inbox}" th:insert="~{fragments/app-sidebar :: sidebar('rules', ${email})}"></aside><main id="ruleEditorContent" class="app rules-page"><a th:unless="${inbox}" href="/rules">← Rules</a><h1 th:text="${result?'Rule status':(preview!=null?'Review rule':(rule==null?'Create rule':rule.definition.name))}"></h1><p class="muted" th:text="${email}"></p>
 <section th:if="${rule!=null and preview==null and rule.state!='REMOVED'}" class="surface" data-rule-mailbox-status>
 <h2>Mailbox rule status</h2>

@@ -1,11 +1,6 @@
 <!DOCTYPE html>
 <html lang="en" xmlns:th="http://www.thymeleaf.org">
 <body>
-<section th:fragment="outcome(outcome)" class="action-outcome"
-         th:if="${outcome != null}" aria-label="Action outcome">
-    <th:block th:replace="~{fragments/action-outcome-frag :: outcomeDetails(${outcome})}"></th:block>
-</section>
-
 <section th:fragment="outcomeCompact(outcome)" class="action-outcome action-outcome-compact"
          th:if="${outcome != null}" aria-label="Action outcome summary">
     <p class="badge" th:text="${outcome.visibleStatus}">Applied</p>

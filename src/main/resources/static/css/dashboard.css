@@ -781,9 +781,6 @@ secondary evidence stays available on demand. */
     display:block;
     margin-top:8px
 }
-.sender-focus .sender-size {
-    display:none!important
-}
 .message-tools p {
     margin:8px 0
 }
@@ -823,16 +820,9 @@ secondary evidence stays available on demand. */
 .message-text details>summary { padding-block:2px; }
 .detail .paging { padding:6px 12px; }
 @media(max-width:1200px) { #senderTable th, #senderTable td { padding:6px; } }
-@media(max-width:950px) { .detail { max-height:650px; } }
 
 .filter-controls select { max-width:230px; }
 
-[data-destination-picker], #filingDestinationPicker { display:grid; gap:7px; }
-[data-destination-picker] > input, [data-destination-picker] > select,
-#filingDestinationPicker > input, #filingDestinationPicker > select { width:100%; min-width:0; box-sizing:border-box; }
-[data-destination-picker] .destination-skip, #filingDestinationPicker .destination-skip { display:flex; align-items:center; gap:8px; font-weight:400; }
-[data-destination-picker] .destination-skip input, #filingDestinationPicker .destination-skip input { order:-1; width:17px; }
-[data-destination-picker] > button, #filingDestinationPicker > button { justify-self:start; }
 #filingDestination { width:min(560px,calc(100vw - 64px)); }
 
 .mailbox-heading { display:flex; align-items:center; flex-wrap:wrap; gap:4px 16px; min-width:0; }

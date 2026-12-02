@@ -11,7 +11,6 @@
 <aside th:if="${mvpEnabled}" th:insert="~{fragments/app-sidebar :: sidebar('activity', ${page.workspace.selectedAccountLabel})}"></aside>
 <a class="skip-link" href="#workspace-main">Skip to workspace content</a>
 
-<div th:unless="${mvpEnabled}"><div th:replace="~{fragments/workspace-nav :: nav(${page.workspace})}"></div></div>
 <div class="workspace-shell activity-page" th:classappend="${mvpEnabled} ? 'mvp-activity'">
     <div th:unless="${mvpEnabled}"><div th:replace="~{fragments/workspace-rail :: rail(${page.workspace})}"></div></div>
     <main id="workspace-main">
