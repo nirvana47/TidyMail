@@ -15,8 +15,6 @@ public interface SenderStatRepository extends JpaRepository<SenderStat, Long> {
 
     long countByAccountId(Long accountId);
 
-    List<SenderStat> findByAccountIdOrderByTotalCountDesc(Long accountId);
-
     Optional<SenderStat> findByAccountIdAndFromAddress(Long accountId, String fromAddress);
 
     List<SenderStat> findByAccountId(Long accountId);
