@@ -43,11 +43,12 @@ window.TidyMailDestinationPicker = class {
     } catch { this.options = null; this.status.textContent = 'Could not load destinations. Refresh or reconnect mailbox permissions. Your choices are retained.'; }
     finally { this.retry.disabled = false; }
   }
-  value() {
+  value({ preview = false } = {}) {
     if (this.mode.value === 'NEW') {
       const name = this.name.value.trim();
       if (!name || name.length > 100 || /[/\\\x00-\x1f]/.test(name)) throw new Error('Enter a new destination name without slashes (up to 100 characters).');
       if (this.options?.some(d => d.name.toLowerCase() === name.toLowerCase())) {
+        if (preview) throw new Error('Select the existing destination.');
         this.mode.value = 'EXISTING'; this.existing.value = this.options.find(d => d.name.toLowerCase() === name.toLowerCase()).id; this.sync();
         throw new Error('This destination already exists. Review the existing destination now selected, then continue.');
       }

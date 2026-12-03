@@ -6,7 +6,7 @@
   const error = document.getElementById('inboxRuleError');
   const title = document.getElementById('inboxRuleTitle');
   const actionNames = { ORGANIZE: 'Organize', READ: 'Mark as read', READ_ARCHIVE: 'Read and archive', ARCHIVE: 'Archive', TRASH: 'Move to Trash' };
-  let selectedSenders = [], contextText = "";
+  let selectedSenders = [], messageIds = [], contextText = "";
   let account, mailScope = 'inbox', generation = 0, pending = false, dirty = false, opener;
 
   // Tab-local, mailbox-scoped recovery. Never log or send the addresses to another service.
@@ -53,6 +53,8 @@
       const editor = html.getElementById('ruleEditorContent');
       if (!editor) throw new Error('The rule editor could not be loaded. Your inbox selection is unchanged.');
       content.replaceChildren(document.importNode(editor, true));
+      const selection = content.querySelector('[name="messageIds"]');
+      if (selection) selection.value = messageIds.join(',');
       document.dispatchEvent(new Event('tidymail:rule-form-loaded'));
       dirty = false;
       // Consent uses a separate tab so it does not discard the inbox or the saved draft.
@@ -64,8 +66,8 @@
       const addition = content.querySelector('[data-rule-add-senders]');
       const result = content.querySelector('[data-inbox-rule-result], [data-rule-add-result]');
       if (result && (result.dataset.ruleState === 'ACTIVE' || result.dataset.additionSaved === 'true')) clearSavedSelection();
-      const preview = content.querySelector('[data-rule-preview]');
-      title.textContent = result ? result.querySelector('h2').textContent : addition ? (content.querySelector('[data-rule-add-review]') ? 'Review sender addition' : 'Choose existing rule') : preview ? 'Review rule' : 'Create rule';
+      const preview = content.querySelector('[data-rule-preview], [data-rule-confirmation]');
+      title.textContent = result ? result.querySelector('h2').textContent : addition ? (content.querySelector('[data-rule-add-review]') ? 'Review sender addition' : 'Choose existing rule') : (editor.querySelector('h1')?.textContent || 'Create rule');
       dialog.dataset.step = result ? 'success' : preview ? 'review' : 'setup';
       document.getElementById('inboxRuleContext').hidden = !!(preview || result || addition);
       dialog.querySelector('[data-rule-setup-help]').hidden = !!(preview || result || addition);
@@ -86,12 +88,12 @@
 
   document.addEventListener('tidymail:create-rule', event => {
     if (dialog.open || pending) return;
-    const { senders, action, context } = event.detail;
+    const { senders, context } = event.detail;
     dialog.querySelectorAll('.dialog-notice').forEach(node => node.remove());
     dirty = false; account = event.detail.account; mailScope = event.detail.mailScope || 'inbox'; generation++; opener = document.activeElement;
-    selectedSenders = senders; contextText = context;
+    selectedSenders = senders; messageIds = event.detail.messageIds || []; contextText = context;
     let stored=true;
-    try { sessionStorage.setItem(storageKey, JSON.stringify({senders, context, account, mailScope})); } catch (_) { stored=false; }
+    try { sessionStorage.setItem(storageKey, JSON.stringify({senders, context, account, mailScope, messageIds})); } catch (_) { stored=false; }
     dialog.showModal(); showStart(); updateSavedSelection();
     if(!stored)report('This browser could not save the sender selection. Keep this tab open until you finish rule setup.');
   });
@@ -107,6 +109,29 @@
     existing.onclick = () => load('/rules/add-senders?' + new URLSearchParams({ account, senders: selectedSenders.join(', ') }));
     content.replaceChildren(description, existing, create); existing.focus();
   }
+  document.addEventListener('tidymail:open-conflicting-rule', event => {
+    if (!dialog.open || !content.contains(event.detail.link)) return;
+    try {
+      sessionStorage.setItem(`${storageKey}:return`, JSON.stringify({draft: event.detail.draft, mailScope}));
+    } catch (_) {}
+    dirty = false;
+    dialog.close();
+    content.replaceChildren();
+  });
+  window.addEventListener('pageshow', () => {
+    if (dialog.open || pending) return;
+    try {
+      const key = `${storageKey}:return`;
+      const resume = JSON.parse(sessionStorage.getItem(key) || 'null');
+      if (!resume) return;
+      sessionStorage.removeItem(key);
+      account = document.body.dataset.account;
+      mailScope = resume.mailScope;
+      messageIds = [];
+      dialog.showModal();
+      load(`/rules/${resume.draft}?preview=true`);
+    } catch (_) {}
+  });
   content.addEventListener('input', event => {
     if (!event.target.matches('[data-rule-search]')) return;
     const query=event.target.value.trim().toLowerCase();let count=0;
@@ -126,6 +151,7 @@
     if (event.target.closest('[data-rule-start]')) { showStart(); return; }
     if (event.target.closest('[data-inbox-rule-done]')) { dialog.close(); return; }
     const link = event.target.closest('a');
+    if (link?.hasAttribute('data-open-conflicting-rule')) return;
     if (!link || link.target === '_blank' || link.hasAttribute('data-rule-navigation')) return;
     const target = new URL(link.href);
     if (target.origin === location.origin && /^\/rules\/(new|add-senders|[0-9a-f-]{36})$/.test(target.pathname)) {

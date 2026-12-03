@@ -69,7 +69,10 @@ const output=process.argv[3]||'/tmp/tidymail-rule-review';fs.mkdirSync(output,{r
   const overlapSenders=['overlap@example.test',...Array.from({length:41},(_,i)=>`other${i}@example.test`)];
   await content.locator('[name="senders"]').fill(overlapSenders.join(', '));
   await content.getByRole('button',{name:'Review rule →',exact:true}).click();
+  await content.getByText('1 other filter to check',{exact:true}).click();
+  await content.locator('.rule-overlap > details > summary').click();
   await expect(content.locator('.rule-overlap')).toHaveCount(1);await expect(content.locator('.rule-overlap')).toContainText('1 of 42 selected addresses');
+  await content.getByText('See addresses compared',{exact:true}).click();
   await expect(content.locator('.rule-overlap-senders').first()).toContainText('overlap@example.test');
   await content.getByText('Full conditions of this existing rule',{exact:true}).click();
   await expect(content.locator('.rule-overlap-conditions')).toContainText('Invoice');await expect(content.locator('.rule-overlap-conditions')).toContainText('subject:receipt');

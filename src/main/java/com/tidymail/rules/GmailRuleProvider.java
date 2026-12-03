@@ -114,22 +114,30 @@ public class GmailRuleProvider implements RuleProvider {
     }
     public record Matches(Set<String> included,Set<String> beforeException) {}
     public Matches matching(UserAccount a,RuleDefinition d){
-        String query="from:{"+String.join(" ",d.senders())+"}";
+        String query=senderQuery(d);
         if(!d.subject().isEmpty())query+=" "+subjectQuery(d.subjects());
         Set<String> before=search(a,query);
         Set<String> included=d.exceptSubject().isEmpty()?before:search(a,query+" -"+subjectQuery(d.exceptions()));
         return new Matches(included,before);
     }
+    private static String senderQuery(RuleDefinition d){return "from:{"+String.join(" ",d.senders())+"}";}
+    public Set<String> matchingSelection(UserAccount a,JsonNode filter,RuleDefinition draft){
+        String query=filterQuery(filter,draft.senders(),false);
+        if(!draft.subjects().isEmpty())query+=" "+subjectQuery(draft.subjects());
+        if(!draft.exceptions().isEmpty())query+=" -"+subjectQuery(draft.exceptions());
+        return search(a,query);
+    }
     /** One combined, read-only search for all selected addresses, bounded by search()'s 10,000-match ceiling. */
     public Set<String> matchingInbox(UserAccount a,JsonNode filter,List<String> senders){return search(a,inboxFilterQuery(filter,senders));}
-    public static String inboxFilterQuery(JsonNode filter,List<String> senders){
+    public static String inboxFilterQuery(JsonNode filter,List<String> senders){return filterQuery(filter,senders,true);}
+    private static String filterQuery(JsonNode filter,List<String> senders,boolean inbox){
         // Validate selected addresses independently of the native search expression.
         var selected=new RuleDefinition("Check existing filter",senders,"","","READ");
         var c=filter.path("criteria");
         if(!c.isObject())throw new IllegalStateException("The full filter conditions are unavailable. Review this filter in Gmail.");
         var allowed=Set.of("from","to","subject","query","negatedQuery","hasAttachment","excludeChats","size","sizeComparison");
         c.fieldNames().forEachRemaining(key->{if(!allowed.contains(key))throw new IllegalStateException("This filter uses conditions that cannot be checked safely here. Review the full filter in Gmail.");});
-        var parts=new ArrayList<String>();parts.add("in:inbox");parts.add("from:{"+String.join(" ",selected.senders())+"}");
+        var parts=new ArrayList<String>();if(inbox)parts.add("in:inbox");parts.add(senderQuery(selected));
         for(String field:List.of("from","query","negatedQuery")){
             String text=c.path(field).asText("").strip();if(text.isEmpty())continue;requireBalancedQuery(text);
             parts.add((field.equals("from")?"from:":field.equals("negatedQuery")?"-":"")+"("+text+")");

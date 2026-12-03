@@ -1,29 +1,72 @@
 <!doctype html>
 <html lang="en" xmlns:th="http://www.thymeleaf.org"><body>
+<section th:fragment="coverage" data-coverage-result>
+<p class="rule-alert" th:unless="${coverage.inventoryError.isEmpty()}" th:text="${coverage.inventoryError}"></p>
+<p th:unless="${coverage.permission}">Connect rule permissions to check mailbox rules.</p>
+<th:block th:if="${coverage.permission and coverage.inventoryError.isEmpty()}">
+<p th:if="${#lists.isEmpty(coverage.interactions)}">No enabled mailbox rules cover these sender entries.</p>
+<div th:replace="~{fragments/rule-interactions :: conflictTable(${coverage.rows},${false},${null})}"></div>
+<div th:replace="~{fragments/rule-interactions :: interactions(${coverage.interactions},${null},${null},${0})}"></div>
+</th:block>
+</section>
+<div th:fragment="conflictTable(rows,editable,draftId)" th:unless="${#lists.isEmpty(rows)}" class="rule-conflicts">
+<h3>Confirmed sender conflicts</h3>
+<table class="rule-conflict-table">
+<thead><tr><th scope="col">Sender</th><th scope="col">Existing rule</th><th scope="col">Action</th></tr></thead>
+<tbody>
+<tr th:each="row:${rows}">
+<th scope="row" th:text="${row.sender}"></th>
+<td><div class="rule-conflict-source" th:each="n:${row.rules}">
+<a th:if="${draftId!=null}" th:href="${n.manageUrl.isEmpty()?n.settingsUrl:n.manageUrl}" th:text="${n.name}"
+   data-open-conflicting-rule th:attr="data-rule-name=${n.name},data-return-draft=${draftId},data-native-rule=${n.manageUrl.isEmpty()?n.remote:''}"></a>
+<strong th:unless="${draftId!=null}" th:text="${n.name}"></strong>
+<div th:text="${n.action}"></div>
+<div th:each="sender:${n.confirmed}" th:if="${sender.address==row.sender}" th:text="${sender.condition}"></div>
+<p class="muted" th:unless="${n.movableSenders.contains(row.sender)}" th:text="${n.moveRestriction}"></p>
+<details><summary>Conditions</summary>
+<dl class="rule-overlap-conditions"><th:block th:each="c:${n.conditions}"><dt th:text="${c.name}"></dt><dd th:text="${c.value}"></dd></th:block></dl>
+</details>
+</div></td>
+<td><label th:if="${editable}">
+<select required form="ruleDecision" name="choices" data-conflict-choice th:attr="aria-label=${'Action for '+row.sender},data-sender=${row.sender},data-signature=${row.signature}">
+<option value="">Choose an action</option>
+<option th:if="${row.movable}" th:value="${'MOVE|'+row.sender}">Move to this rule</option>
+<option th:value="${'LEAVE|'+row.sender}">Leave in existing rule</option>
+</select></label>
+<span th:unless="${editable}">Review sender choices after saving the draft.</span></td>
+</tr>
+</tbody>
+</table>
+</div>
 <section th:fragment="interactions(items,reviewId,ruleId,selectedCount)" th:unless="${#lists.isEmpty(items)}" class="rule-interactions" data-rule-interactions>
-<h3>Existing rules with possible overlap</h3>
-<p class="muted">Shared sender conditions are shown below. This does not prove your emails matched the full rule or that the rule ran.</p>
+<details class="rule-overlap-list">
+<summary th:text="${#lists.size(items)==1?'1 other filter to check':#lists.size(items)+' other filters to check'}"></summary>
+
 <section th:each="n:${items}" class="rule-overlap">
-<h4 th:text="${n.name}"></h4><p><strong th:text="${n.action}"></strong></p>
-<p th:unless="${n.uncertain}" th:text="${#lists.size(n.senders)+' of '+selectedCount+' selected addresses or domains have a possible sender overlap.'}"></p>
+<details>
+<summary><strong th:text="${n.name}"></strong> · <span th:text="${n.action}"></span><span th:text="${n.actionConflict?' · Conflicting action':(n.outcome=='COMPATIBLE'?' · Compatible':' · Possible interaction')}"></span></summary>
+<p th:if="${selectedCount>0 and !n.uncertain and !n.unrestrictedFrom}" th:text="${#lists.size(n.senders)+' of '+selectedCount+' selected addresses meet the sender comparison.'}"></p>
 <p th:text="${n.reason}"></p>
-<div th:unless="${#lists.isEmpty(n.senders)}" class="rule-overlap-senders" tabindex="0" role="region" aria-label="Addresses involved in this overlap">
+<details th:unless="${#lists.isEmpty(n.senders) or n.unrestrictedFrom}"><summary>See addresses compared</summary>
+<div class="rule-overlap-senders" tabindex="0" role="region" aria-label="Addresses involved in this overlap">
 <table><thead><tr><th>Your selected address / domain</th><th>Existing sender condition</th></tr></thead><tbody>
 <tr th:each="s:${n.senders}"><td th:text="${s.address}"></td><td th:text="${s.condition}"></td></tr>
-</tbody></table></div>
+</tbody></table></div></details>
 <details><summary>Full conditions of this existing rule</summary><dl class="rule-overlap-conditions">
 <th:block th:each="c:${n.conditions}"><dt th:text="${c.name}"></dt><dd th:text="${c.value}"></dd></th:block>
 <dt>Mailbox filter / rule ID</dt><dd th:text="${n.remote}"></dd>
 </dl></details>
-<div class="row"><a th:if="${!n.manageUrl.isEmpty()}" th:href="${n.manageUrl}" target="_blank" rel="noopener">Open this rule in TidyMail ↗</a>
-<a th:href="${n.settingsUrl}" target="_blank" rel="noopener" th:text="${provider=='google'?'Review filter in Gmail ↗':'Review rule in Outlook ↗'}"></a></div>
-<p th:if="${n.checkable}" class="muted">Check scope: current Inbox mail from all selected addresses, using this existing filter’s full conditions. No mail is moved.</p>
-<button th:if="${n.checkable}" type="button" data-overlap-check th:attr="data-rule-id=${ruleId},data-preview=${reviewId},data-account=${account},data-remote=${n.remote},data-fingerprint=${n.fingerprint}">Check all selected senders against this filter</button>
-<p th:unless="${n.checkable}" class="muted">Full-rule matching has not been checked here. Review the conditions and exceptions in Outlook.</p>
+<div class="row">
+<a th:if="${ruleId!=null and preview!=null}" th:href="${n.manageUrl.isEmpty()?n.settingsUrl:n.manageUrl}" th:text="${'Open '+n.name}" data-open-conflicting-rule
+   th:attr="data-rule-name=${n.name},data-return-draft=${ruleId},data-native-rule=${n.manageUrl.isEmpty()?n.remote:''}"></a>
+<a th:unless="${ruleId!=null and preview!=null}" th:href="${n.manageUrl.isEmpty()?n.settingsUrl:n.manageUrl}" target="_blank" rel="noopener" th:text="${'Inspect '+n.name}"></a>
+</div>
+<p th:if="${n.checkable and reviewId!=null}" class="muted" th:text="${preview!=null and preview.selectedScope?'Check scope is the selected emails, using the proposed and existing conditions.':'Check scope is current Inbox mail for the sender entries, using this filter’s full conditions.'}"></p>
+<button th:if="${n.checkable and reviewId!=null}" type="button" data-overlap-check th:attr="data-rule-id=${ruleId},data-preview=${reviewId},data-account=${account},data-remote=${n.remote},data-fingerprint=${n.fingerprint}" th:text="${preview!=null and preview.selectedScope?'Check selected emails':'Check current Inbox mail'}"></button>
+<p th:unless="${n.checkable}" class="muted">Open the existing rule to review the full conditions and exceptions.</p>
 <div data-overlap-result role="status" aria-live="polite"></div>
+</details>
 </section>
-<details><summary>Why might these emails still be in Inbox?</summary>
-<p>Rules handle incoming mail. Existing mail is not automatically processed when you create or change a rule in TidyMail. An email may also fail a subject, recipient or other condition, or have been returned to Inbox later.</p>
-<p>Gmail does not supply filter creation time or a per-message filter execution history here. None of these explanations is confirmed for your emails. Use the check above to see which current Inbox messages satisfy the full filter now. The check moves nothing.</p>
+
 </details>
 </section></body></html>

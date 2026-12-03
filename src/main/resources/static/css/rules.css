@@ -225,9 +225,9 @@ dialog#inboxRule {
 #inboxRule > header { flex-shrink:0; }
 #inboxRuleContent { min-height:0; overflow:auto; }
 #inboxRuleContent [data-rule-preview] { border:0; padding:0; margin-top:14px; }
-#inboxRuleContent .rule-review > h2, #inboxRuleContent .rule-success > h2 { display:none; }
+#inboxRuleContent .rule-success > h2 { display:none; }
 .rule-action-summary { font-size:15px!important; font-weight:550; margin-bottom:18px!important; }
-.rule-sample h3,.rule-interactions h3 { font-size:14px; margin:14px 0 8px; }
+.rule-sample h3 { font-size:14px; margin:14px 0 8px; }
 .rule-sample { max-height:340px; overflow:auto; }
 .rule-sample td { vertical-align:top; }
 .rule-sample td:first-child { max-width:155px; overflow-wrap:anywhere; }
@@ -261,7 +261,11 @@ dialog#inboxRule {
 [data-rule-add-senders] td { overflow-wrap:anywhere; }
 [data-rule-add-senders] input[type=search] { width:100%; }
 
-.rule-overlap { border:1px solid var(--line);border-radius:8px;padding:12px;margin:12px 0; }
+.rule-overlap-list { margin:12px 0; }
+.rule-conflicts { margin:12px 0; }
+.rule-conflicts h3 { font-size:14px; margin:0 0 8px; }
+.rule-overlap { border:1px solid var(--line);border-radius:8px;padding:8px 12px;margin:8px 0; }
+.rule-overlap > details { margin:0; }
 .rule-overlap h4 { margin:0 0 6px; }
 .rule-overlap p { margin:8px 0; }
 .rule-overlap-senders { max-height:200px;overflow:auto;margin:10px 0; }
@@ -271,3 +275,11 @@ dialog#inboxRule {
 .rule-overlap-conditions dt { font-weight:600; }
 .rule-overlap-conditions dd { margin:0;overflow-wrap:anywhere;white-space:pre-wrap; }
 .rule-overlap details { margin:10px 0; }
+
+.rule-conflict-table { width:100%; table-layout:fixed; }
+.rule-conflict-table th:first-child { width:23%; }
+.rule-conflict-table th:last-child { width:27%; }
+.rule-conflict-table td, .rule-conflict-table th { vertical-align:top; overflow-wrap:anywhere; }
+.rule-conflict-table select { width:100%; }
+.rule-conflict-source + .rule-conflict-source { border-top:1px solid var(--line); margin-top:10px; padding-top:10px; }
+.rule-conflict-source details { margin:4px 0; }

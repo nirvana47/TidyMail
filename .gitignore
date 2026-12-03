@@ -132,3 +132,5 @@ tools/desktop/__pycache__/build.cpython-315.pyc
 # Local workflow verification records
 /TESTING.md
 /WORKFLOW-TEST-REVIEW.md
+outputs/tidymail-rule-creation-20261203/rule-creation-scenarios.xlsx
+outputs/tidymail-rule-creation-20261203/sender-conflict-handoff.md

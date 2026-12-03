@@ -851,10 +851,10 @@
   };
   $('clear').onclick = () => { senderSelectionVersion++; senderSelection.clear(); clearSelection(); };
   $('review').onclick = () => openPreview(senderSelection.size > 0);
-  function createInboxRule(addresses, action, context) {
+  function createInboxRule(addresses, action, context, messageIds = []) {
     const senders = [...new Set(addresses.filter(Boolean))].sort();
     if (!senders.length) { notice('Choose at least one exact sender address for a rule.'); return; }
-    document.dispatchEvent(new CustomEvent('tidymail:create-rule', { detail: { senders, action, context, mailScope: state.scope, account: document.body.dataset.account } }));
+    document.dispatchEvent(new CustomEvent('tidymail:create-rule', { detail: { senders, action, context, messageIds, mailScope: state.scope, account: document.body.dataset.account } }));
   }
   $('createMessageRule').onclick = async () => {
     const epoch = filterEpoch, revision = state.revision, generation = selectionGeneration, version = senderSelectionVersion;
@@ -866,7 +866,8 @@
       if (epoch !== filterEpoch || revision !== state.revision || generation !== selectionGeneration || version !== senderSelectionVersion || messages.length !== selected.size || messages.some(m => !selected.has(m.id)) || action !== state.action) return;
       const matches = [...new Map([...rows, ...messages].map(m => [m.id, m])).values()];
       if (!matches.length) { notice('No emails match the current filters for these senders.'); return; }
-      createInboxRule(matches.map(m => m.address), action, `From ${fmt(matches.length)} selected emails`);
+      const context = groups.length ? `From ${fmt(groups.length)} selected sender groups` : `From ${fmt(matches.length)} selected emails`;
+      createInboxRule(matches.map(m => m.address), action, context, groups.length ? [] : messages.map(m => m.id));
     } catch (error) { if (epoch === filterEpoch && generation === selectionGeneration && version === senderSelectionVersion) notice(error.message); }
     finally { selectionBusy--; updateSelection(); }
   };
