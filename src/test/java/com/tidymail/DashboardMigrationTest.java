@@ -38,7 +38,8 @@ class DashboardMigrationTest {
         assertThat(jdbc.queryForObject("SELECT mailbox_checked_at IS NULL FROM mailbox_sync_state WHERE account_id=?", Boolean.class, account)).isTrue();
         assertThat(jdbc.queryForObject("SELECT mailbox_checked_at=incremental_last_success_at FROM mailbox_sync_state WHERE account_id=?", Boolean.class, outlook)).isTrue();
         assertThat(jdbc.queryForObject("SELECT to_regclass('automation_rule_suggestion_dismissals') IS NULL", Boolean.class)).isTrue();
-        assertThat(jdbc.queryForObject("SELECT to_jsonb(r)::text FROM automation_rules r WHERE account_id=?", String.class, account)).isEqualTo(savedRules);
+        assertThat(jdbc.queryForObject("SELECT (to_jsonb(r) - 'review_selection')::text FROM automation_rules r WHERE account_id=?", String.class, account)).isEqualTo(savedRules);
+        assertThat(jdbc.queryForObject("SELECT review_selection IS NULL FROM automation_rules WHERE account_id=?", Boolean.class, account)).isTrue();
         assertThat(jdbc.queryForObject("SELECT (SELECT jsonb_object_agg(key,value) FROM jsonb_each(to_jsonb(m)) WHERE key NOT LIKE 'classification_%' AND key <> 'classified_at')::text FROM message_metadata m WHERE account_id=?", String.class, account)).isEqualTo(mail);
         assertThat(flyway(null).validateWithResult().validationSuccessful).isTrue();
     }
@@ -300,10 +301,11 @@ class DashboardMigrationTest {
         jdbc.update("INSERT INTO message_recommendations(account_id,message_id,source_hash,policy_revision,engine_version,adapter_version,result,assessment,relationship) SELECT account_id,dashboard_message_id,'old-source','1','retired','retired','{}'::jsonb,'{}'::jsonb,'{}'::jsonb FROM message_metadata WHERE account_id=?",account);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM message_recommendations WHERE account_id=?",Long.class,account)).isEqualTo(1);
         var before=jdbc.queryForList("SELECT dashboard_message_id,provider_message_id,labels::text FROM message_metadata");
-        var rules=jdbc.queryForList("SELECT * FROM automation_rules");
+        var rules=jdbc.queryForList("SELECT to_jsonb(r)::text FROM automation_rules r ORDER BY id",String.class);
         assertThat(flyway(null).migrate().success).isTrue();
         assertThat(jdbc.queryForList("SELECT dashboard_message_id,provider_message_id,labels::text FROM message_metadata")).isEqualTo(before);
-        assertThat(jdbc.queryForList("SELECT * FROM automation_rules")).isEqualTo(rules);
+        assertThat(jdbc.queryForList("SELECT (to_jsonb(r) - 'review_selection')::text FROM automation_rules r ORDER BY id",String.class)).isEqualTo(rules);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM automation_rules WHERE review_selection IS NOT NULL",Long.class)).isZero();
         for(String table:java.util.List.of("message_recommendations","message_semantic_labels","classification_attempts","dashboard_classification_jobs","labeling_work","recommendation_dirty"))
             assertThat(jdbc.queryForObject("SELECT to_regclass(?) IS NULL",Boolean.class,table)).isTrue();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND table_name='message_metadata' AND column_name LIKE 'classification_%'",Long.class)).isZero();

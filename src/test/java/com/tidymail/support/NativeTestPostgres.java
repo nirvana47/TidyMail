@@ -1,5 +1,9 @@
 package com.tidymail.support;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
@@ -12,6 +16,7 @@ import org.springframework.core.env.MapPropertySource;
 public final class NativeTestPostgres {
 
     private static final String USER = "tidymail_test";
+    private static final String PASSWORD_SETTING = "TIDYMAIL_TEST_DB_PASSWORD";
     private final String database;
     private final String url;
     private final String password;
@@ -22,10 +27,7 @@ public final class NativeTestPostgres {
         if (!port.matches("[0-9]{1,5}") || Integer.parseInt(port) < 1 || Integer.parseInt(port) > 65535) {
             throw new IllegalStateException("TIDYMAIL_TEST_DB_PORT must be a TCP port number.");
         }
-        password = System.getenv("TIDYMAIL_TEST_DB_PASSWORD");
-        if (password == null || password.isBlank()) {
-            throw new IllegalStateException("Set TIDYMAIL_TEST_DB_PASSWORD; see TESTING.md.");
-        }
+        password = testPassword();
         url = "jdbc:postgresql://127.0.0.1:" + port + "/" + database;
         try (Connection connection = DriverManager.getConnection(url, USER, password)) {
             verify(connection);
@@ -33,6 +35,36 @@ public final class NativeTestPostgres {
             throw new IllegalStateException("Cannot use the dedicated PostgreSQL 16 database "
                 + database + "; see TESTING.md.", e);
         }
+    }
+
+    private static String testPassword() {
+        String password = System.getenv(PASSWORD_SETTING);
+        if (password != null && !password.isBlank()) {
+            return password;
+        }
+        try {
+            for (String line : Files.readAllLines(Path.of(".env.test.local"))) {
+                String assignment = line.strip();
+                if (assignment.startsWith("export ")) {
+                    assignment = assignment.substring("export ".length()).stripLeading();
+                }
+                if (assignment.startsWith(PASSWORD_SETTING + "=")) {
+                    password = assignment.substring(PASSWORD_SETTING.length() + 1);
+                    if (password.length() >= 2 && ((password.startsWith("'") && password.endsWith("'"))
+                            || (password.startsWith("\"") && password.endsWith("\"")))) {
+                        password = password.substring(1, password.length() - 1);
+                    }
+                    if (!password.isBlank()) {
+                        return password;
+                    }
+                }
+            }
+        } catch (NoSuchFileException absent) {
+            // CI can supply the environment variable without a local file.
+        } catch (IOException unreadable) {
+            throw new IllegalStateException("Cannot read .env.test.local. See TESTING.md.", unreadable);
+        }
+        throw new IllegalStateException("Set TIDYMAIL_TEST_DB_PASSWORD in .env.test.local or export it. See TESTING.md.");
     }
 
     private static class Integration {
