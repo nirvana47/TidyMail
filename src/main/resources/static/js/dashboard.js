@@ -2,7 +2,8 @@
 (() => {
   const outlook = document.body.dataset.provider === 'microsoft';
   const $ = id => document.getElementById(id);
-  const state = { scope: 'inbox', suggestion: '', page: 0, pageSize: 20, messagePage: 0, address: null, tab: 'messages', data: null, focused: null, details: null, action: 'MARK_READ', preview: null, targetPage: 0, revision: 0 };
+  const messageAction = $('messageAction');
+  const state = { scope: 'inbox', suggestion: '', page: 0, pageSize: 20, messagePage: 0, address: null, tab: 'messages', data: null, focused: null, details: null, preview: null, targetPage: 0, revision: 0 };
   const selected = new Map(), expanded = new Map(), senderSelection = new Map();
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
   let composition = null, selectionGeneration = 0, senderSelectionVersion = 0;
@@ -473,7 +474,7 @@
     let ruleButton = $('createSenderRule');
     if (!ruleButton) { ruleButton = node('button', 'Rules…'); ruleButton.id = 'createSenderRule'; $('detailTitle').parentElement.append(ruleButton); }
     ruleButton.hidden = !ruleSender;
-    ruleButton.onclick = () => createInboxRule([ruleSender], state.action, 'For this sender');
+    ruleButton.onclick = () => createInboxRule([ruleSender], messageAction.value, 'For this sender');
     $('detailBadge').textContent = state.focused.label.slice(0, 1).toUpperCase();
     $('detailCounts').textContent = state.details ? `${fmt(state.details.total)} matching ${$('detailUnreadOnly').checked ? 'unread messages' : 'messages'}` : `${fmt(state.focused.messages)} matching messages · ${fmt(state.focused.unread)} unread`;
     $('detailUnreadOnly').disabled = state.tab !== 'messages' || selectionBusy > 0;
@@ -508,7 +509,7 @@
         meta.append(node('span', senderName ? `${senderName} · ${m.address}` : m.address), node('span', `${dateText(m.receivedAt)} · ${m.unread ? 'Unread' : 'Read'}`));
         text.append(meta);
         if (m.pendingState) text.append(node('small', pendingText(m.pendingState), 'pending'));
-        const ruleButton = node('button', 'Rules…'); ruleButton.type = 'button'; ruleButton.setAttribute('aria-label', 'Rules for ' + (m.subject || 'this email')); ruleButton.onclick = () => createInboxRule([m.address], state.action, 'From this email: ' + (m.subject || '(No subject)')); const more = node('details', undefined, 'message-tools'), moreTitle = node('summary', 'Details and actions');
+        const ruleButton = node('button', 'Rules…'); ruleButton.type = 'button'; ruleButton.setAttribute('aria-label', 'Rules for ' + (m.subject || 'this email')); ruleButton.onclick = () => createInboxRule([m.address], messageAction.value, 'From this email: ' + (m.subject || '(No subject)')); const more = node('details', undefined, 'message-tools'), moreTitle = node('summary', 'Details and actions');
         moreTitle.dataset.focusKey = 'message-tools-' + m.id; more.open = openMessageTools.has(m.id);
         more.addEventListener('toggle', () => { if (more.isConnected) { if (more.open) openMessageTools.add(m.id); else openMessageTools.delete(m.id); } });
         more.append(moreTitle, ruleButton); appendEvidence(more,m);
@@ -539,12 +540,12 @@
     let classificationRevision = state.data?.classificationRevision;
     const selection = fromSenders ? senderSelection : selected;
     const keys = [...selection.keys()], messageKeys = [...selected.keys()], generation = selectionGeneration, senderVersion = senderSelectionVersion;
-    const actionType = state.action;
+    const actionType = messageAction.value;
     const isCurrent = () => epoch === filterEpoch && revision === state.revision
       && generation === selectionGeneration && senderVersion === senderSelectionVersion
       && messageKeys.length === selected.size && messageKeys.every(id => selected.has(id))
       && (fromSenders || !activeFilter.labels || classificationRevision === state.data?.classificationRevision)
-      && actionType === state.action
+      && actionType === messageAction.value
       && keys.length === selection.size && keys.every(id => selection.has(id));
     if (!keys.length) return;
     if (actionType === 'ORGANIZE' && !destination) {
@@ -858,12 +859,12 @@
   }
   $('createMessageRule').onclick = async () => {
     const epoch = filterEpoch, revision = state.revision, generation = selectionGeneration, version = senderSelectionVersion;
-    const groups = [...senderSelection.keys()], messages = [...selected.values()], action = state.action;
+    const groups = [...senderSelection.keys()], messages = [...selected.values()], action = messageAction.value;
     if ((!groups.length && !messages.length) || selectionBusy || listLoading) return;
     selectionBusy++; updateSelection();
     try {
       const rows = groups.length ? await api('selection', { filter: filter(), revision, groups }) : [];
-      if (epoch !== filterEpoch || revision !== state.revision || generation !== selectionGeneration || version !== senderSelectionVersion || messages.length !== selected.size || messages.some(m => !selected.has(m.id)) || action !== state.action) return;
+      if (epoch !== filterEpoch || revision !== state.revision || generation !== selectionGeneration || version !== senderSelectionVersion || messages.length !== selected.size || messages.some(m => !selected.has(m.id)) || action !== messageAction.value) return;
       const matches = [...new Map([...rows, ...messages].map(m => [m.id, m])).values()];
       if (!matches.length) { notice('No emails match the current filters for these senders.'); return; }
       const context = groups.length ? `From ${fmt(groups.length)} selected sender groups` : `From ${fmt(matches.length)} selected emails`;
@@ -871,7 +872,7 @@
     } catch (error) { if (epoch === filterEpoch && generation === selectionGeneration && version === senderSelectionVersion) notice(error.message); }
     finally { selectionBusy--; updateSelection(); }
   };
-  $('messageAction').onchange = () => { state.action = $('messageAction').value; invalidatePreview(); };
+  messageAction.onchange = invalidatePreview;
   document.querySelectorAll('[data-tab]').forEach((button, index, tabs) => { button.onclick = () => { const changed = state.tab !== button.dataset.tab; state.tab = button.dataset.tab; if (changed) state.details = null; tabs.forEach(b => { b.classList.toggle('active', b === button); b.setAttribute('aria-selected', String(b === button)); b.tabIndex = b === button ? 0 : -1; }); $('detailContent').setAttribute('aria-labelledby', button.id); renderDetail(); if (changed) loadDetails(); }; button.onkeydown = e => { if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) { e.preventDefault(); const next = tabs[e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : (index + 1) % 2]; next.click(); next.focus(); } }; });
   document.querySelectorAll('[data-close]').forEach(button => button.onclick = () => $(button.dataset.close).close());
   $('confirm').addEventListener('close', () => {

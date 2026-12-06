@@ -198,10 +198,13 @@ let pageFailure = false, pageRequests = 0;
     await parent.check();
     await expect(page.locator('#dock')).toBeVisible();
     await expect(page.locator('#selectionCount')).toHaveText('1 sender row selected');
-    await page.locator('#messageAction').selectOption('TRASH');
+    // A browser can restore a select's value without dispatching change.
+    await page.locator('#messageAction').evaluate(select => { select.value = 'TRASH'; });
     await page.locator('#review').click();
     await expect(page.locator('#confirm')).toBeVisible();
     const parentIds = messages.filter(m => m.groupId === 'linkedin').map(m => m.id);
+    await expect(page.locator('#confirmTitle')).toHaveText('Review move to trash');
+    await expect(page.locator('#confirmAction')).toHaveText(`Move ${parentIds.length} to Trash`);
     assert.deepEqual([...previewIds].sort(), [...parentIds].sort());
     await page.getByRole('button', {name:'Back to selection', exact:true}).click();
     await expand('LinkedIn'); await addressBox(inmail).check();
