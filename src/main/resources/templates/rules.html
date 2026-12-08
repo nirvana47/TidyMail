@@ -1,17 +1,22 @@
 <!doctype html>
 <html lang="en" xmlns:th="http://www.thymeleaf.org">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>TidyMail — Rules</title>
-<link rel="stylesheet" th:href="@{/static/css/ui.css}"><link rel="stylesheet" th:href="@{/static/css/rules.css}"><script defer th:src="@{/static/js/ui.js}"></script></head>
+<link rel="stylesheet" th:href="@{/static/css/ui.css}"><link rel="stylesheet" th:href="@{/static/css/rules.css}"><script defer th:src="@{/static/js/ui.js}"></script><script defer th:src="@{/static/js/rules-search.js}"></script></head>
 <body class="tm-shell"><aside th:replace="~{fragments/app-sidebar :: sidebar('rules', ${email})}"></aside><main class="app rules-page">
 <header class="app-header row spread"><div><h1>Rules</h1><p class="muted" th:text="${email}"></p></div><div class="row rules-header-actions"><a class="button" th:href="${data.settingsUrl}" target="_blank" rel="noopener noreferrer" th:text="${provider=='google'?'Gmail filter settings ↗':'Outlook rule settings ↗'}"></a><a class="button primary" href="/rules/new">Create rule</a></div></header>
 <form class="rules-mailbox-switch row" th:action="@{/dashboard/accounts/switch}" method="post" th:if="${#lists.size(mailboxAccounts)>1}"><label>Mailbox <select name="account"><option th:each="a:${mailboxAccounts}" th:value="${a.id}" th:selected="${a.id==account}" th:text="${a.email}"></option></select></label><button>Switch mailbox</button></form>
 <p th:if="${error}" class="rule-alert" role="alert" th:text="${error}"></p><div th:if="${!data.error.isEmpty()}" class="rule-alert" role="alert"><p th:text="${data.error}"></p><a class="button" href="/rules">Retry refresh</a></div>
+<form id="rulesSenderSearch" class="rules-sender-search" hidden autocomplete="off">
+<label for="rulesSender">Search by sender email or domain</label>
+<div class="row"><input id="rulesSender" type="search" placeholder="Part of an email address or domain"><button type="submit">Search</button><button type="button" id="rulesSenderClear">Clear</button></div>
+<p id="rulesSenderStatus" role="status"></p>
+</form>
 <div class="rules-inventory" th:classappend="${data.permission ? '' : 'rules-inventory-single'}">
 <section class="surface" aria-labelledby="yourRulesTitle"><div class="row spread"><h2 id="yourRulesTitle">Your rules</h2>
-<form th:action="@{/rules/drafts/delete}" method="post" data-confirm="Enabled and paused rules are unaffected. No emails, labels, or folders will change." data-confirm-title="Delete drafts" data-confirm-danger th:attr="data-confirm-preview=@{/rules/drafts/deletion-preview(account=${account})}"><input type="hidden" name="account" th:value="${account}"><input type="hidden" name="confirmation"><button th:disabled="${#lists.isEmpty(data.rules.?[state=='DRAFT' and remoteId==null and pending==null])}">Delete all drafts</button></form></div>
+<form id="deleteAllDrafts" th:action="@{/rules/drafts/delete}" method="post" data-confirm="Enabled and paused rules are unaffected. No emails, labels, or folders will change." data-confirm-title="Delete drafts" data-confirm-danger th:attr="data-confirm-preview=@{/rules/drafts/deletion-preview(account=${account})}"><input type="hidden" name="account" th:value="${account}"><input type="hidden" name="confirmation"><button th:disabled="${#lists.isEmpty(data.rules.?[state=='DRAFT' and remoteId==null and pending==null])}">Delete all drafts</button></form></div>
 <p th:if="${#lists.isEmpty(data.rules)}" class="muted">No saved rules yet.</p>
-<div class="rule-table"><table th:unless="${#lists.isEmpty(data.rules)}"><thead><tr><th>Rule</th><th>Status</th><th>Manage</th></tr></thead><tbody>
-<tr th:each="r:${data.rules}"><td><a th:href="@{/rules/{id}(id=${r.id})}" th:text="${r.definition.name}"></a><p class="muted" th:text="${r.definition.sentence(provider)}"></p><p th:if="${r.detail}" class="muted" th:text="${r.detail}"></p></td>
+<div class="rule-table" id="savedRulesTable"><table th:unless="${#lists.isEmpty(data.rules)}"><thead><tr><th>Rule</th><th>Status</th><th>Manage</th></tr></thead><tbody>
+<tr th:each="r:${data.rules}" th:attr="data-rule-senders=${#strings.listJoin(r.definition.senders(), ' ')}"><td><a th:href="@{/rules/{id}(id=${r.id})}" th:text="${r.definition.name}"></a><p class="muted" th:text="${r.definition.sentence(provider)}"></p><p th:if="${r.detail}" class="muted" th:text="${r.detail}"></p></td>
 <td><span class="status-badge" th:attr="data-state=${r.state}" th:text="${r.state=='ATTENTION'?'Needs attention':#strings.capitalize(#strings.toLowerCase(r.state))}"></span><p th:if="${r.checked!=null}" class="muted"><small th:text="${'Checked '+#temporals.format(r.checked,'MMM d, HH:mm', 'America/Los_Angeles')}"></small></p></td>
 <td><div class="rule-actions"><a th:if="${r.pending==null and r.state!='ATTENTION'}" th:href="@{/rules/{id}(id=${r.id},preview=true)}" th:text="${r.state=='PAUSED'?'Review / resume':(r.definition.organize()?'Review / results':'Change action')}"></a>
 <form th:if="${r.remoteId!=null and r.pending==null and r.state=='ACTIVE'}" th:action="@{/rules/{id}/pause(id=${r.id})}" method="post"><input type="hidden" name="account" th:value="${account}"><button>Pause</button></form>
@@ -22,7 +27,7 @@
 <section class="surface" th:if="${data.permission}" aria-labelledby="mailboxRulesTitle"><h2 id="mailboxRulesTitle" th:text="${provider=='google'?'Existing Gmail filters':'Existing Outlook rules'}"></h2>
 <p th:if="${!data.error.isEmpty()}" class="muted">Mailbox rules are unavailable until refresh succeeds.</p>
 <p th:if="${data.error.isEmpty() and #lists.isEmpty(data.nativeRules.?[!#root.data.bound.contains(id)])}" class="muted">No additional mailbox rules found.</p>
-<div th:each="n:${data.nativeRules}" th:unless="${data.bound.contains(n.id)}" class="native-rule"><div class="row spread"><strong th:text="${n.name}"></strong><span th:text="${n.enabled?'Enabled':'Disabled'}"></span></div>
+<div th:each="n:${data.nativeRules}" th:unless="${data.bound.contains(n.id)}" class="native-rule" th:attr="data-rule-senders=${#strings.listJoin(n.senderSearchEntries(), ' ')}"><div class="row spread"><strong th:text="${n.name}"></strong><span th:text="${n.enabled?'Enabled':'Disabled'}"></span></div>
 <p th:if="${n.compatible!=null}" th:text="${n.compatible.sentence(provider)}"></p><p th:unless="${n.compatible!=null}" class="muted">This rule uses settings outside the shared editor.</p>
 <details><summary>Native rule details</summary><pre th:text="${n.raw.toPrettyString()}"></pre></details>
 <form th:if="${n.compatible!=null and !n.readOnly}" th:action="@{/rules/adopt}" method="post" data-confirm="Manage this existing rule through TidyMail? Its current mailbox behavior will be preserved." data-confirm-title="Manage existing rule" data-confirm-action="Manage rule"><input type="hidden" name="account" th:value="${account}"><input type="hidden" name="remote" th:value="${n.id}"><input type="hidden" name="fingerprint" th:value="${fingerprints.fingerprint(n.raw)}"><button>Manage in TidyMail</button></form></div>

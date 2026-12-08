@@ -283,3 +283,8 @@ dialog#inboxRule {
 .rule-conflict-table select { width:100%; }
 .rule-conflict-source + .rule-conflict-source { border-top:1px solid var(--line); margin-top:10px; padding-top:10px; }
 .rule-conflict-source details { margin:4px 0; }
+
+.rules-sender-search { margin:12px 0; }
+.rules-sender-search label { display:block; margin-bottom:4px; }
+.rules-sender-search input { width:300px; }
+.rules-sender-search p:empty { margin:0; }
