@@ -8,6 +8,7 @@
   const actionNames = { ORGANIZE: 'Organize', READ: 'Mark as read', READ_ARCHIVE: 'Read and archive', ARCHIVE: 'Archive', TRASH: 'Move to Trash' };
   let selectedSenders = [], messageIds = [], contextText = "";
   let account, mailScope = 'inbox', generation = 0, pending = false, dirty = false, opener;
+  let onSelectionSaved;
 
   // Tab-local, mailbox-scoped recovery. Never log or send the addresses to another service.
   const savedSelection = document.getElementById('savedRuleSelection');
@@ -23,9 +24,14 @@
     const saved = readSelection(); savedSelection.hidden = !saved || dialog.open;
     if (saved) savedSelection.querySelector('[data-saved-rule-summary]').textContent = `${saved.senders.length} sender addresses saved for rule setup in this tab.`;
   }
-  function clearSavedSelection() { try { sessionStorage.removeItem(storageKey); } catch (_) {} updateSavedSelection(); }
+  function clearSavedSelection() {
+    onSelectionSaved = undefined;
+    try { sessionStorage.removeItem(storageKey); } catch (_) {}
+    updateSavedSelection();
+  }
   savedSelection?.querySelector('[data-resume-rule-selection]').addEventListener('click', () => {
-    const saved=readSelection();if(saved)document.dispatchEvent(new CustomEvent('tidymail:create-rule',{detail:saved}));
+    const saved = readSelection();
+    if (saved) document.dispatchEvent(new CustomEvent('tidymail:create-rule', { detail: { ...saved, onSaved: onSelectionSaved } }));
   });
   savedSelection?.querySelector('[data-discard-rule-selection]').addEventListener('click', clearSavedSelection);
   updateSavedSelection();
@@ -65,7 +71,10 @@
       }
       const addition = content.querySelector('[data-rule-add-senders]');
       const result = content.querySelector('[data-inbox-rule-result], [data-rule-add-result]');
-      if (result && (result.dataset.ruleState === 'ACTIVE' || result.dataset.additionSaved === 'true')) clearSavedSelection();
+      if (result && (result.dataset.ruleState === 'ACTIVE' || result.dataset.additionSaved === 'true')) {
+        onSelectionSaved?.();
+        clearSavedSelection();
+      }
       const preview = content.querySelector('[data-rule-preview], [data-rule-confirmation]');
       title.textContent = result ? result.querySelector('h2').textContent : addition ? (content.querySelector('[data-rule-add-review]') ? 'Review sender addition' : 'Choose existing rule') : (editor.querySelector('h1')?.textContent || 'Create rule');
       dialog.dataset.step = result ? 'success' : preview ? 'review' : 'setup';
@@ -88,10 +97,11 @@
 
   document.addEventListener('tidymail:create-rule', event => {
     if (dialog.open || pending) return;
-    const { senders, context } = event.detail;
+    const { senders, context, onSaved } = event.detail;
     dialog.querySelectorAll('.dialog-notice').forEach(node => node.remove());
     dirty = false; account = event.detail.account; mailScope = event.detail.mailScope || 'inbox'; generation++; opener = document.activeElement;
     selectedSenders = senders; messageIds = event.detail.messageIds || []; contextText = context;
+    onSelectionSaved = onSaved;
     let stored=true;
     try { sessionStorage.setItem(storageKey, JSON.stringify({senders, context, account, mailScope, messageIds})); } catch (_) { stored=false; }
     dialog.showModal(); showStart(); updateSavedSelection();
@@ -186,6 +196,7 @@
   window.addEventListener('beforeunload', event => { if (dialog.open && dirty) { event.preventDefault(); event.returnValue = ''; } });
   dialog.addEventListener('close', () => {
     generation++; pending = false; content.removeAttribute('aria-busy'); updateSavedSelection();
-    if (opener?.isConnected) opener.focus({ preventScroll: true });
+    if (opener?.isConnected && !opener.closest('[hidden]')) opener.focus({ preventScroll: true });
+    else if (!document.querySelector('dialog[open]')) document.getElementById('senderTable')?.focus({ preventScroll: true });
   });
 })();
